@@ -1,0 +1,61 @@
+{
+  "theme": "Dark Mode Studio Pro",
+  "archetype": "Archetype 7: Electric & Neon (Studio Variant)",
+  "typography": {
+    "headings": "Unbounded (or JetBrains Mono for metrics)",
+    "body": "IBM Plex Sans",
+    "scale_rules": "H1 up to text-6xl for massive BPM display, tight tracking. Body text-sm to text-base.",
+    "banned_fonts": ["Inter", "Roboto", "Space Grotesk"]
+  },
+  "colors": {
+    "background": "#050505",
+    "card_background": "#0A0A0A",
+    "primary": "#A855F7",
+    "secondary": "#22D3EE",
+    "text_primary": "#FFFFFF",
+    "text_secondary": "#A1A1AA",
+    "border": "rgba(255, 255, 255, 0.05)"
+  },
+  "layout_and_spacing": {
+    "philosophy": "Mobile-first, high density Control Room grid for analysis screens, generous padding (p-6 to p-8) for containers.",
+    "cards": "Matte black containers with 1px white/5 borders, no soft shadows, use 1px inner glows for tactility.",
+    "grids": "Control Room Grid: dense packing of analytics (Key, Energy, Mood) in 2-column or 3-column mobile bento setups."
+  },
+  "components": {
+    "hero_bpm": "Massive text (text-7xl or clamp), JetBrains Mono, electric cyan with text-shadow glow, tracking-tighter.",
+    "buttons": "Tactile DAW style. Solid neon purple or electric cyan with black text, or outline variants with sharp borders.",
+    "waveform_visualizer": "Use svg lines or framer-motion driven bars. Neon cyan strokes, desaturated dark background, no slop gradients.",
+    "tabs": "Shadcn tabs heavily customized: transparent background, sharp underline indicator in cyan or purple, uppercase tracking-wide labels."
+  },
+  "motion_and_interactions": {
+    "hover_states": "Buttons lift slightly (-translate-y-0.5) with intensified drop-shadow glow.",
+    "active_states": "Tactile press (scale-95), simulating physical DAW pads.",
+    "animations": "Use framer-motion for pulsing record button, staggered fade-in for analysis results (BPM, then Key, then AI pitches)."
+  },
+  "image_urls": [
+    {
+      "url": "https://images.unsplash.com/photo-1741746239350-9021ddfa3d59?crop=entropy&cs=srgb&fm=jpg&ixid=M3w4NjA2MTJ8MHwxfHNlYXJjaHwxfHxuZW9uJTIwcHVycGxlJTIwYXVkaW8lMjBlcXVpcG1lbnR8ZW58MHx8fHwxNzc4NTA2ODc5fDA&ixlib=rb-4.1.0&q=85",
+      "category": "background",
+      "description": "Abstract neon purple audio equipment for studio ambiance overlay"
+    },
+    {
+      "url": "https://images.unsplash.com/photo-1604076829512-8e1160edc07c?crop=entropy&cs=srgb&fm=jpg&ixid=M3w3NTY2Njd8MHwxfHNlYXJjaHwzfHxkYXJrJTIwbXVzaWMlMjBzdHVkaW8lMjB3YXZlZm9ybXxlbnwwfHx8fDE3Nzg1MDY4Nzl8MA&ixlib=rb-4.1.0&q=85",
+      "category": "hero",
+      "description": "Dark music studio keyboard display for placeholder track art"
+    }
+  ],
+  "accessibility": {
+    "contrast": "Ensure all neon text on dark backgrounds passes 4.5:1 ratio. Use text-shadow if needed.",
+    "testing": "All interactive elements MUST have data-testid attributes."
+  },
+  "instructions_to_main_agent": [
+    "Implement the app as a responsive web app simulating a mobile layout (max-w-md mx-auto min-h-screen border-x border-white/5) using React and Tailwind CSS to mock the Expo native experience.",
+    "For the massive BPM display, use JetBrains Mono or Unbounded with a text-shadow glow effect.",
+    "Avoid standard Vercel/Shadcn aesthetics. Customize Shadcn primitives (tabs, cards) to have a sharp, dark tactile DAW feel.",
+    "Implement the 3 capture modes on the Home dashboard with distinct, tactile buttons or cards.",
+    "The Record button should pulse using framer-motion.",
+    "For the AI Pitch section, use customized Tabs to switch between Concept/Lyrics, Marketing Pitch, and Suno/Udio Prompts.",
+    "Do NOT use pure #000000; use #050505 for base and #0A0A0A for cards with 1px border-white/5.",
+    "Mock the audio file upload, microphone capture, and Spotify link parsing. Focus on the UI flow leading to the results screen."
+  ]
+}
