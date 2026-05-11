@@ -1,58 +1,374 @@
-from fastapi import FastAPI, APIRouter
+from fastapi import FastAPI, APIRouter, HTTPException
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
 import logging
-from pathlib import Path
-from pydantic import BaseModel, Field
-from typing import List
+import json
+import base64
+import tempfile
+import re
 import uuid
-from datetime import datetime
+from pathlib import Path
+from datetime import datetime, timezone
+from typing import List, Optional
 
+import numpy as np
+import librosa
+import requests
+from pydantic import BaseModel, Field
+
+from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
-load_dotenv(ROOT_DIR / '.env')
+load_dotenv(ROOT_DIR / ".env")
 
-# MongoDB connection
-mongo_url = os.environ['MONGO_URL']
+# MongoDB
+mongo_url = os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url)
-db = client[os.environ['DB_NAME']]
+db = client[os.environ["DB_NAME"]]
 
-# Create the main app without a prefix
+EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
+
 app = FastAPI()
-
-# Create a router with the /api prefix
 api_router = APIRouter(prefix="/api")
 
+logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
+logger = logging.getLogger(__name__)
 
-# Define Models
-class StatusCheck(BaseModel):
+
+# ---------------- Models ----------------
+class AudioAnalyzeRequest(BaseModel):
+    filename: str
+    audio_base64: str  # base64 of audio bytes (mp3/wav/m4a/etc.)
+
+
+class SpotifyAnalyzeRequest(BaseModel):
+    url: str
+
+
+class AnalysisResult(BaseModel):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    client_name: str
-    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    title: str
+    source: str  # "microphone" | "upload" | "spotify"
+    bpm: float
+    bpm_source: str  # "librosa" | "ai_estimate"
+    key: str
+    energy: float
+    duration_seconds: float
+    genre: str
+    sub_genres: List[str]
+    mood: str
+    instruments: List[str]
+    tempo_description: str
+    energy_description: str
+    pitch_concept: str
+    pitch_marketing: str
+    pitch_suno: str
+    summary: str
+    cover_image: Optional[str] = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
-class StatusCheckCreate(BaseModel):
-    client_name: str
 
-# Add your routes to the router instead of directly to app
+# ---------------- Audio analysis helpers ----------------
+KEY_NAMES = [
+    "C Major", "C# Major", "D Major", "D# Major", "E Major", "F Major",
+    "F# Major", "G Major", "G# Major", "A Major", "A# Major", "B Major",
+    "C Minor", "C# Minor", "D Minor", "D# Minor", "E Minor", "F Minor",
+    "F# Minor", "G Minor", "G# Minor", "A Minor", "A# Minor", "B Minor",
+]
+
+
+def estimate_key(y: np.ndarray, sr: int) -> str:
+    """Estimate musical key using chroma + Krumhansl-Schmuckler profiles."""
+    chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
+    chroma_mean = np.mean(chroma, axis=1)
+
+    major_profile = np.array(
+        [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88]
+    )
+    minor_profile = np.array(
+        [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]
+    )
+
+    scores = []
+    for shift in range(12):
+        rolled = np.roll(chroma_mean, -shift)
+        scores.append(np.corrcoef(rolled, major_profile)[0, 1])
+    for shift in range(12):
+        rolled = np.roll(chroma_mean, -shift)
+        scores.append(np.corrcoef(rolled, minor_profile)[0, 1])
+
+    best = int(np.argmax(scores))
+    return KEY_NAMES[best]
+
+
+def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> dict:
+    """Run librosa analysis on raw audio bytes. Returns BPM, key, energy, duration."""
+    suffix = Path(filename).suffix or ".wav"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        tmp.write(audio_bytes)
+        tmp_path = tmp.name
+
+    try:
+        # Load mono at 22050 Hz (librosa default), limit to first 90s for speed
+        y, sr = librosa.load(tmp_path, sr=22050, mono=True, duration=90.0)
+        if y.size == 0:
+            raise ValueError("Empty audio")
+
+        duration = float(librosa.get_duration(y=y, sr=sr))
+
+        tempo_arr, _ = librosa.beat.beat_track(y=y, sr=sr)
+        tempo = float(np.atleast_1d(tempo_arr)[0])
+
+        # Energy = RMS mean, normalized 0..1
+        rms = librosa.feature.rms(y=y)[0]
+        energy = float(min(1.0, np.mean(rms) * 6.0))
+
+        key = estimate_key(y, sr)
+
+        return {
+            "bpm": round(tempo, 1),
+            "key": key,
+            "energy": round(energy, 3),
+            "duration": round(duration, 2),
+        }
+    finally:
+        try:
+            os.unlink(tmp_path)
+        except Exception:
+            pass
+
+
+# ---------------- AI helpers ----------------
+def tempo_description(bpm: float) -> str:
+    if bpm < 70:
+        return "Slow / Ballad"
+    if bpm < 95:
+        return "Mid-tempo Groove"
+    if bpm < 115:
+        return "Steady Dance"
+    if bpm < 135:
+        return "Upbeat / House"
+    if bpm < 160:
+        return "Fast / Techno"
+    return "Very Fast / Drum & Bass"
+
+
+def energy_description(energy: float) -> str:
+    if energy < 0.25:
+        return "Chill & Intimate"
+    if energy < 0.5:
+        return "Smooth & Atmospheric"
+    if energy < 0.75:
+        return "Energetic & Driving"
+    return "High-Energy / Peak Time"
+
+
+SYSTEM_PROMPT = (
+    "You are a senior A&R music producer and AI music expert. "
+    "You analyze tracks to identify genre, mood, instruments and craft pitches. "
+    "Always answer with STRICT valid JSON only, no markdown fences, no extra prose. "
+    "Use natural professional language inside the JSON values."
+)
+
+
+def build_prompt(meta: dict, title: str, has_audio_metrics: bool) -> str:
+    metrics_str = (
+        f"Measured BPM: {meta.get('bpm')}\n"
+        f"Estimated Key: {meta.get('key')}\n"
+        f"Energy (0-1): {meta.get('energy')}\n"
+        f"Duration: {meta.get('duration')}s\n"
+        if has_audio_metrics
+        else "No audio metrics available — infer from track knowledge.\n"
+    )
+    return (
+        f"Track: \"{title}\"\n"
+        f"{metrics_str}"
+        "\nReturn ONLY this JSON shape:\n"
+        "{\n"
+        "  \"genre\": \"primary genre\",\n"
+        "  \"sub_genres\": [\"sub1\", \"sub2\", \"sub3\"],\n"
+        "  \"mood\": \"2-4 words mood\",\n"
+        "  \"instruments\": [\"inst1\", \"inst2\", \"inst3\", \"inst4\"],\n"
+        "  \"ai_bpm_estimate\": 120,\n"
+        "  \"ai_key_estimate\": \"C Major\",\n"
+        "  \"summary\": \"1-2 sentence vibe description\",\n"
+        "  \"pitch_concept\": \"A creative concept + lyric direction for a similar track. 3-5 sentences.\",\n"
+        "  \"pitch_marketing\": \"A pitch paragraph aimed at labels, playlists curators and TikTok. 3-5 sentences with hooks and target audience.\",\n"
+        "  \"pitch_suno\": \"A ready-to-paste prompt for Suno/Udio AI music generators including style tags, BPM, key, instruments and mood. One paragraph, packed with descriptors.\"\n"
+        "}"
+    )
+
+
+async def call_llm(prompt: str, session_id: str) -> dict:
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=session_id,
+        system_message=SYSTEM_PROMPT,
+    ).with_model("openai", "gpt-5.2")
+
+    raw = await chat.send_message(UserMessage(text=prompt))
+    raw = raw.strip()
+    # Strip code fences if present
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?", "", raw).strip()
+        if raw.endswith("```"):
+            raw = raw[:-3].strip()
+    # Try direct parse; fallback to first {...} block
+    try:
+        return json.loads(raw)
+    except Exception:
+        m = re.search(r"\{[\s\S]*\}", raw)
+        if m:
+            return json.loads(m.group(0))
+        raise
+
+
+def extract_spotify_id(url: str) -> Optional[str]:
+    m = re.search(r"spotify\.com/(?:intl-[a-z]+/)?track/([a-zA-Z0-9]+)", url)
+    return m.group(1) if m else None
+
+
+def fetch_spotify_metadata(url: str) -> dict:
+    """Use Spotify oEmbed (no auth) to get title + thumbnail."""
+    try:
+        r = requests.get(
+            "https://open.spotify.com/oembed",
+            params={"url": url},
+            timeout=10,
+        )
+        if r.status_code == 200:
+            data = r.json()
+            return {
+                "title": data.get("title", "Unknown Track"),
+                "thumbnail": data.get("thumbnail_url"),
+            }
+    except Exception as e:
+        logger.warning(f"Spotify oEmbed failed: {e}")
+    return {"title": "Spotify Track", "thumbnail": None}
+
+
+# ---------------- Routes ----------------
 @api_router.get("/")
 async def root():
-    return {"message": "Hello World"}
+    return {"message": "Music Analyzer API", "status": "ok"}
 
-@api_router.post("/status", response_model=StatusCheck)
-async def create_status_check(input: StatusCheckCreate):
-    status_dict = input.dict()
-    status_obj = StatusCheck(**status_dict)
-    _ = await db.status_checks.insert_one(status_obj.dict())
-    return status_obj
 
-@api_router.get("/status", response_model=List[StatusCheck])
-async def get_status_checks():
-    status_checks = await db.status_checks.find().to_list(1000)
-    return [StatusCheck(**status_check) for status_check in status_checks]
+@api_router.post("/analyze/audio", response_model=AnalysisResult)
+async def analyze_audio(req: AudioAnalyzeRequest):
+    try:
+        audio_bytes = base64.b64decode(req.audio_base64)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid base64 audio")
 
-# Include the router in the main app
+    if len(audio_bytes) < 1000:
+        raise HTTPException(status_code=400, detail="Audio too small")
+
+    try:
+        metrics = analyze_audio_bytes(audio_bytes, req.filename)
+    except Exception as e:
+        logger.exception("Librosa analysis failed")
+        raise HTTPException(status_code=400, detail=f"Audio analysis failed: {e}")
+
+    source = "microphone" if "record" in req.filename.lower() else "upload"
+    title = Path(req.filename).stem or "Untitled Track"
+
+    try:
+        ai = await call_llm(build_prompt(metrics, title, True), session_id=f"audio-{uuid.uuid4()}")
+    except Exception as e:
+        logger.exception("LLM call failed")
+        raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
+
+    result = AnalysisResult(
+        title=title,
+        source=source,
+        bpm=metrics["bpm"],
+        bpm_source="librosa",
+        key=metrics["key"],
+        energy=metrics["energy"],
+        duration_seconds=metrics["duration"],
+        genre=ai.get("genre", "Unknown"),
+        sub_genres=ai.get("sub_genres", []),
+        mood=ai.get("mood", "—"),
+        instruments=ai.get("instruments", []),
+        tempo_description=tempo_description(metrics["bpm"]),
+        energy_description=energy_description(metrics["energy"]),
+        pitch_concept=ai.get("pitch_concept", ""),
+        pitch_marketing=ai.get("pitch_marketing", ""),
+        pitch_suno=ai.get("pitch_suno", ""),
+        summary=ai.get("summary", ""),
+    )
+
+    await db.analyses.insert_one(result.model_dump())
+    return result
+
+
+@api_router.post("/analyze/spotify", response_model=AnalysisResult)
+async def analyze_spotify(req: SpotifyAnalyzeRequest):
+    if "spotify.com" not in req.url and "spotify:" not in req.url:
+        raise HTTPException(status_code=400, detail="Not a Spotify URL")
+
+    meta = fetch_spotify_metadata(req.url)
+    title = meta["title"]
+
+    try:
+        ai = await call_llm(
+            build_prompt({}, title, False),
+            session_id=f"spotify-{uuid.uuid4()}",
+        )
+    except Exception as e:
+        logger.exception("LLM call failed")
+        raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
+
+    ai_bpm = float(ai.get("ai_bpm_estimate") or 120)
+    ai_key = ai.get("ai_key_estimate") or "C Major"
+
+    result = AnalysisResult(
+        title=title,
+        source="spotify",
+        bpm=ai_bpm,
+        bpm_source="ai_estimate",
+        key=ai_key,
+        energy=0.6,
+        duration_seconds=0.0,
+        genre=ai.get("genre", "Unknown"),
+        sub_genres=ai.get("sub_genres", []),
+        mood=ai.get("mood", "—"),
+        instruments=ai.get("instruments", []),
+        tempo_description=tempo_description(ai_bpm),
+        energy_description=energy_description(0.6),
+        pitch_concept=ai.get("pitch_concept", ""),
+        pitch_marketing=ai.get("pitch_marketing", ""),
+        pitch_suno=ai.get("pitch_suno", ""),
+        summary=ai.get("summary", ""),
+        cover_image=meta.get("thumbnail"),
+    )
+
+    await db.analyses.insert_one(result.model_dump())
+    return result
+
+
+@api_router.get("/history", response_model=List[AnalysisResult])
+async def history():
+    items = await db.analyses.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return [AnalysisResult(**i) for i in items]
+
+
+@api_router.get("/analysis/{analysis_id}", response_model=AnalysisResult)
+async def get_analysis(analysis_id: str):
+    item = await db.analyses.find_one({"id": analysis_id}, {"_id": 0})
+    if not item:
+        raise HTTPException(status_code=404, detail="Not found")
+    return AnalysisResult(**item)
+
+
+@api_router.delete("/analysis/{analysis_id}")
+async def delete_analysis(analysis_id: str):
+    res = await db.analyses.delete_one({"id": analysis_id})
+    return {"deleted": res.deleted_count}
+
+
 app.include_router(api_router)
 
 app.add_middleware(
@@ -63,12 +379,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Configure logging
-logging.basicConfig(
-    level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
-)
-logger = logging.getLogger(__name__)
 
 @app.on_event("shutdown")
 async def shutdown_db_client():
