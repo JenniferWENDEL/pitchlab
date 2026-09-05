@@ -16,12 +16,26 @@ from typing import List, Optional
 import numpy as np
 import librosa
 import requests
+import imageio_ffmpeg
 from pydantic import BaseModel, Field
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
+
+# Make bundled ffmpeg binary available to librosa/audioread (decodes m4a, webm, mp3)
+_ffmpeg_bin = imageio_ffmpeg.get_ffmpeg_exe()
+os.environ["PATH"] = os.path.dirname(_ffmpeg_bin) + os.pathsep + os.environ.get("PATH", "")
+os.environ["FFMPEG_BINARY"] = _ffmpeg_bin
+os.environ["IMAGEIO_FFMPEG_EXE"] = _ffmpeg_bin
+# Symlink bundled binary to a name audioread expects
+try:
+    _target = "/usr/local/bin/ffmpeg"
+    if not os.path.exists(_target):
+        os.symlink(_ffmpeg_bin, _target)
+except Exception:
+    pass
 
 # MongoDB
 mongo_url = os.environ["MONGO_URL"]
@@ -105,14 +119,31 @@ def estimate_key(y: np.ndarray, sr: int) -> str:
 
 def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> dict:
     """Run librosa analysis on raw audio bytes. Returns BPM, key, energy, duration."""
-    suffix = Path(filename).suffix or ".wav"
+    suffix = Path(filename).suffix.lower() or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
         tmp_path = tmp.name
 
+    # For non-native formats, transcode to WAV via bundled ffmpeg (soundfile can then read it)
+    wav_path = tmp_path
+    needs_transcode = suffix not in (".wav", ".flac", ".ogg", ".oga")
+    if needs_transcode:
+        wav_path = tmp_path + ".wav"
+        try:
+            import subprocess
+            subprocess.run(
+                [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "22050", wav_path],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        except Exception as e:
+            logger.warning(f"ffmpeg transcode failed, falling back to librosa direct load: {e}")
+            wav_path = tmp_path
+
     try:
-        # Load mono at 22050 Hz (librosa default), limit to first 90s for speed
-        y, sr = librosa.load(tmp_path, sr=22050, mono=True, duration=90.0)
+        # Load mono at 22050 Hz, limit to first 90s for speed
+        y, sr = librosa.load(wav_path, sr=22050, mono=True, duration=90.0)
         if y.size == 0:
             raise ValueError("Empty audio")
 
@@ -134,10 +165,12 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> dict:
             "duration": round(duration, 2),
         }
     finally:
-        try:
-            os.unlink(tmp_path)
-        except Exception:
-            pass
+        for p in (tmp_path, wav_path):
+            try:
+                if os.path.exists(p):
+                    os.unlink(p)
+            except Exception:
+                pass
 
 
 # ---------------- AI helpers ----------------

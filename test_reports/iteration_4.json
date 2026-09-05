@@ -1,0 +1,35 @@
+{
+  "summary": "Backend-only regression test for the microphone bug fix ('backend 400 detail audio analysis failed'). Root cause was missing ffmpeg → audioread.NoBackendError when librosa tried to decode expo-audio's .m4a (AAC) recordings. Fix (imageio-ffmpeg==0.6.0 bundled binary + PATH prepend + /usr/local/bin/ffmpeg symlink + ffmpeg-based WAV transcode in analyze_audio_bytes) fully verified. New test file test_analyze_audio_formats.py generates real m4a (AAC 128k mono 44.1kHz), webm (opus mono 48kHz) and WAV via the bundled ffmpeg binary, POSTs to /api/analyze/audio and asserts 200 + bpm_source='librosa' + source='microphone' for m4a/webm, source='upload' for WAV. Also regression-tested /api/history (no _id leak), /api/analysis/{id} 404, /api/analyze/spotify (bpm_source='ai_estimate'), CRUD delete. 21/21 pytest tests pass (6 new + 15 existing). Total wall time ~90s.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_analyze_audio_formats.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "None — microphone bug fixed and verified end-to-end for m4a, webm, and wav.",
+    "Minor: register 'timeout' pytest marker in pyproject.toml or pytest.ini to silence PytestUnknownMarkWarning (or install pytest-timeout). Cosmetic only."
+  ],
+  "critical_code_review_comments": [
+    "server.py:36 os.symlink to /usr/local/bin/ffmpeg is silent-except: acceptable but consider logging on failure so future container migrations don't hide a broken PATH.",
+    "server.py:130 needs_transcode branch always runs for m4a/webm/mp3. The temp WAV file is written to tmp_path + '.wav'; both files are cleaned up in finally — good.",
+    "server.py:135 subprocess.run has timeout=30s. For very long recordings this could truncate — but the read side (librosa.load duration=90.0) already caps at 90s, so mismatched limits are fine in practice."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_analyze_audio_formats.py (new)"
+  ],
+  "success_rate": {"backend": "100% (21/21 pytest)", "frontend": "not tested (backend-only request)"},
+  "seed_data_creation": "Each test creates one analysis and deletes it in the same test. No residual DB rows.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Bundled ffmpeg is at /root/.venv/lib/python3.11/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-aarch64-v7.0.2 and symlinked to /usr/local/bin/ffmpeg. imageio_ffmpeg.get_ffmpeg_exe() returns the same path. Backend transcodes non-WAV/FLAC/OGG uploads to mono 22050Hz WAV via subprocess before librosa.load — this bypasses audioread entirely so no NoBackendError. Public URL: https://genre-finder-3.preview.emergentagent.com (via EXPO_PUBLIC_BACKEND_URL). Frontend expo-audio records .m4a on native, .webm on web — both now handled correctly.",
+  "rca_of_issue": "User bug 'backend 400 detail audio analysis failed' RCA: expo-audio's RecordingPresets.HIGH_QUALITY writes .m4a (AAC) on iOS/Android. librosa.load on m4a falls back to audioread, which requires ffmpeg on PATH. The container image had no ffmpeg installed → audioread.exceptions.NoBackendError → HTTPException 400 'Audio analysis failed'. Fix: added imageio-ffmpeg==0.6.0 (bundles a static ffmpeg binary), prepended its dir to PATH + symlinked to /usr/local/bin/ffmpeg at server startup, and in analyze_audio_bytes now shell-out to ffmpeg to transcode non-WAV formats to WAV before librosa.load (bypassing audioread entirely). Verified: m4a POST returns 200 with bpm from librosa; webm same; WAV regression unaffected."
+}
