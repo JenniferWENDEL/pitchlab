@@ -115,9 +115,46 @@ export default function Home() {
           ))}
         </View>
 
+        {/* Premium CTA */}
+        <TouchableOpacity
+          testID="mode-premium"
+          activeOpacity={0.85}
+          style={styles.premiumCard}
+          onPress={() => router.push("/paywall")}
+        >
+          <View style={styles.premiumIcon}>
+            <Ionicons name="sparkles" size={22} color={colors.primary} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.premiumTitle}>PITCHLAB PRO</Text>
+            <Text style={styles.premiumDesc}>Analyses illimitées · $4.95/mo ou $49.95 à vie</Text>
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+        </TouchableOpacity>
+
         <Text style={styles.footerNote}>
           Powered by librosa + GPT-5.2 · Built for producers, DJs & artists
         </Text>
+
+        {/* Legal footer */}
+        <View style={styles.legalRow}>
+          <TouchableOpacity
+            testID="privacy-btn"
+            onPress={() => router.push("/privacy")}
+            style={styles.legalBtn}
+          >
+            <Ionicons name="shield-checkmark-outline" size={14} color={colors.textDim} />
+            <Text style={styles.legalText}>Politique de confidentialité</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="terms-btn"
+            onPress={() => router.push("/terms")}
+            style={styles.legalBtn}
+          >
+            <Ionicons name="document-text-outline" size={14} color={colors.textDim} />
+            <Text style={styles.legalText}>Conditions</Text>
+          </TouchableOpacity>
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -243,5 +280,45 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: spacing.xl,
     letterSpacing: 0.5,
+  },
+  premiumCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.md,
+    backgroundColor: "rgba(168,85,247,0.06)",
+    borderRadius: radius.lg,
+    borderWidth: 1,
+    borderColor: "rgba(168,85,247,0.35)",
+    padding: spacing.md,
+    marginTop: spacing.xl,
+  },
+  premiumIcon: {
+    width: 46,
+    height: 46,
+    borderRadius: radius.md,
+    backgroundColor: "rgba(168,85,247,0.18)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  premiumTitle: { color: colors.primary, fontSize: 13, fontWeight: "800", letterSpacing: 2 },
+  premiumDesc: { color: colors.textDim, fontSize: 12, marginTop: 2 },
+  legalRow: {
+    flexDirection: "row",
+    justifyContent: "center",
+    gap: spacing.md,
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  legalBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  legalText: {
+    color: colors.textDim,
+    fontSize: 11,
+    textDecorationLine: "underline",
   },
 });
