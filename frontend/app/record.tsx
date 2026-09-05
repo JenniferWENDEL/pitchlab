@@ -34,7 +34,7 @@ const AUTO_STOP_SEC = 20;
 
 export default function Record() {
   const router = useRouter();
-  const { t } = useT();
+  const { t, lang } = useT();
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(audioRecorder);
 
@@ -165,7 +165,7 @@ export default function Record() {
       const r = await fetch(`${BACKEND_URL}/api/analyze/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename, audio_base64: base64 }),
+        body: JSON.stringify({ filename, audio_base64: base64, language: lang }),
       });
       if (!r.ok) {
         const txt = await r.text();

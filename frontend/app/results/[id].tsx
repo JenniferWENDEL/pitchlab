@@ -30,6 +30,7 @@ type Result = {
   sub_genres: string[];
   mood: string;
   instruments: string[];
+  origin_countries?: string[];
   tempo_description: string;
   energy_description: string;
   pitch_concept: string;
@@ -157,6 +158,21 @@ export default function ResultsScreen() {
                 <View key={i} style={[styles.chip, { borderColor: "rgba(34,211,238,0.3)" }]}>
                   <Ionicons name="musical-note" size={12} color={colors.secondary} />
                   <Text style={[styles.chipText, { color: colors.secondary }]}>{g}</Text>
+                </View>
+              ))}
+            </View>
+          </Animated.View>
+        )}
+
+        {/* Origin countries */}
+        {data.origin_countries && data.origin_countries.length > 0 && (
+          <Animated.View entering={FadeInDown.delay(220)} style={styles.section}>
+            <Text style={styles.sectionLabel}>{t("results.section.origin")}</Text>
+            <View style={styles.chipRow}>
+              {data.origin_countries.map((c, i) => (
+                <View key={i} style={[styles.chip, { borderColor: "rgba(244,114,182,0.3)" }]}>
+                  <Ionicons name="location" size={12} color={colors.accent} />
+                  <Text style={[styles.chipText, { color: colors.accent }]}>{c}</Text>
                 </View>
               ))}
             </View>

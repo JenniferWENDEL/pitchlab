@@ -55,10 +55,12 @@ logger = logging.getLogger(__name__)
 class AudioAnalyzeRequest(BaseModel):
     filename: str
     audio_base64: str  # base64 of audio bytes (mp3/wav/m4a/etc.)
+    language: str = "en"
 
 
 class SpotifyAnalyzeRequest(BaseModel):
     url: str
+    language: str = "en"
 
 
 class AnalysisResult(BaseModel):
@@ -76,10 +78,12 @@ class AnalysisResult(BaseModel):
     instruments: List[str]
     tempo_description: str
     energy_description: str
+    origin_countries: List[str] = []
     pitch_concept: str
     pitch_marketing: str
     pitch_suno: str
     summary: str
+    language: str = "en"
     cover_image: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -200,13 +204,26 @@ def energy_description(energy: float) -> str:
 
 SYSTEM_PROMPT = (
     "You are a senior A&R music producer and AI music expert. "
-    "You analyze tracks to identify genre, mood, instruments and craft pitches. "
+    "You analyze tracks to identify genre, mood, instruments, origin countries and craft pitches. "
     "Always answer with STRICT valid JSON only, no markdown fences, no extra prose. "
     "Use natural professional language inside the JSON values."
 )
 
+LANG_LABELS = {
+    "en": "English (US)",
+    "fr": "French",
+    "es": "Spanish",
+    "de": "German",
+    "it": "Italian",
+    "pt": "Portuguese",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "sv": "Swedish",
+    "el": "Greek",
+}
 
-def build_prompt(meta: dict, title: str, has_audio_metrics: bool) -> str:
+
+def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str = "en") -> str:
     metrics_str = (
         f"Measured BPM: {meta.get('bpm')}\n"
         f"Estimated Key: {meta.get('key')}\n"
@@ -215,22 +232,35 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool) -> str:
         if has_audio_metrics
         else "No audio metrics available — infer from track knowledge.\n"
     )
+    lang_label = LANG_LABELS.get(language, "English (US)")
+    lang_instr = (
+        f"Write ALL string values (genre, sub_genres, mood, instruments, tempo_description, "
+        f"energy_description, summary, pitch_concept, pitch_marketing) in {lang_label}. "
+        f"EXCEPTION: pitch_suno MUST stay in English (Suno/Udio parses English prompts best). "
+        f"Country names in origin_countries: use their {lang_label} names."
+    )
     return (
         f"Track: \"{title}\"\n"
         f"{metrics_str}"
+        f"\n{lang_instr}\n"
         "\nReturn ONLY this JSON shape:\n"
         "{\n"
         "  \"genre\": \"primary genre\",\n"
         "  \"sub_genres\": [\"sub1\", \"sub2\", \"sub3\"],\n"
         "  \"mood\": \"2-4 words mood\",\n"
         "  \"instruments\": [\"inst1\", \"inst2\", \"inst3\", \"inst4\"],\n"
+        "  \"origin_countries\": [\"country1\", \"country2\", \"country3\"],\n"
+        "  \"tempo_description\": \"2-4 words tempo feel (e.g. Upbeat House, Slow Ballad)\",\n"
+        "  \"energy_description\": \"2-4 words energy feel (e.g. Energetic & Driving)\",\n"
         "  \"ai_bpm_estimate\": 120,\n"
         "  \"ai_key_estimate\": \"C Major\",\n"
         "  \"summary\": \"1-2 sentence vibe description\",\n"
         "  \"pitch_concept\": \"A creative concept + lyric direction for a similar track. 3-5 sentences.\",\n"
         "  \"pitch_marketing\": \"A pitch paragraph aimed at labels, playlists curators and TikTok. 3-5 sentences with hooks and target audience.\",\n"
-        "  \"pitch_suno\": \"A ready-to-paste prompt for Suno/Udio AI music generators including style tags, BPM, key, instruments and mood. One paragraph, packed with descriptors.\"\n"
-        "}"
+        "  \"pitch_suno\": \"A ready-to-paste prompt for Suno/Udio AI music generators (IN ENGLISH) including style tags, BPM, key, instruments and mood. One paragraph, packed with descriptors.\"\n"
+        "}\n"
+        "For origin_countries: list 2-4 countries most associated with this genre's origin, "
+        "popularity, or key scene. Real countries only, no abbreviations."
     )
 
 
@@ -308,7 +338,10 @@ async def analyze_audio(req: AudioAnalyzeRequest):
     title = Path(req.filename).stem or "Untitled Track"
 
     try:
-        ai = await call_llm(build_prompt(metrics, title, True), session_id=f"audio-{uuid.uuid4()}")
+        ai = await call_llm(
+            build_prompt(metrics, title, True, language=req.language),
+            session_id=f"audio-{uuid.uuid4()}",
+        )
     except Exception as e:
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
@@ -325,8 +358,10 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
-        tempo_description=tempo_description(metrics["bpm"]),
-        energy_description=energy_description(metrics["energy"]),
+        origin_countries=ai.get("origin_countries", []),
+        tempo_description=ai.get("tempo_description") or tempo_description(metrics["bpm"]),
+        energy_description=ai.get("energy_description") or energy_description(metrics["energy"]),
+        language=req.language,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),
         pitch_suno=ai.get("pitch_suno", ""),
@@ -347,7 +382,7 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
 
     try:
         ai = await call_llm(
-            build_prompt({}, title, False),
+            build_prompt({}, title, False, language=req.language),
             session_id=f"spotify-{uuid.uuid4()}",
         )
     except Exception as e:
@@ -369,8 +404,10 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
-        tempo_description=tempo_description(ai_bpm),
-        energy_description=energy_description(0.6),
+        origin_countries=ai.get("origin_countries", []),
+        tempo_description=ai.get("tempo_description") or tempo_description(ai_bpm),
+        energy_description=ai.get("energy_description") or energy_description(0.6),
+        language=req.language,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),
         pitch_suno=ai.get("pitch_suno", ""),

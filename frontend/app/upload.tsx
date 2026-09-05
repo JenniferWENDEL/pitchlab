@@ -41,7 +41,7 @@ function looksLikeAudio(asset: DocumentPicker.DocumentPickerAsset): boolean {
 
 export default function Upload() {
   const router = useRouter();
-  const { t } = useT();
+  const { t, lang } = useT();
   const [file, setFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -101,7 +101,7 @@ export default function Upload() {
       const r = await fetch(`${BACKEND_URL}/api/analyze/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: name, audio_base64: base64 }),
+        body: JSON.stringify({ filename: name, audio_base64: base64, language: lang }),
       });
       if (!r.ok) {
         const t = await r.text();

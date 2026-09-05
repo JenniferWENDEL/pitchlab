@@ -18,7 +18,7 @@ import { useT } from "../src/i18n";
 
 export default function SpotifyScreen() {
   const router = useRouter();
-  const { t } = useT();
+  const { t, lang } = useT();
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
 
@@ -32,7 +32,7 @@ export default function SpotifyScreen() {
       const r = await fetch(`${BACKEND_URL}/api/analyze/spotify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url }),
+        body: JSON.stringify({ url, language: lang }),
       });
       if (!r.ok) {
         const t = await r.text();
@@ -62,7 +62,7 @@ export default function SpotifyScreen() {
 
         <View style={styles.body}>
           <View style={styles.bigIcon}>
-            <Ionicons name="logo-spotify" size={64} color={colors.accent} />
+            <Ionicons name="musical-notes" size={64} color={colors.accent} />
           </View>
 
           <Text style={styles.heroTitle}>{t("spotify.hero.title")}</Text>
