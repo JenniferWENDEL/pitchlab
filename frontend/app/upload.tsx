@@ -13,6 +13,7 @@ import * as DocumentPicker from "expo-document-picker";
 import * as FileSystem from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
+import { useT } from "../src/i18n";
 
 const AUDIO_EXTS = [
   "mp3", "wav", "m4a", "aac", "ogg", "oga", "flac",
@@ -21,7 +22,7 @@ const AUDIO_EXTS = [
 
 const AUDIO_MIME_HINTS = [
   "audio/",
-  "video/mp4", // m4a often shows as video/mp4
+  "video/mp4",
 ];
 
 const MAX_MB = 25;
@@ -40,6 +41,7 @@ function looksLikeAudio(asset: DocumentPicker.DocumentPickerAsset): boolean {
 
 export default function Upload() {
   const router = useRouter();
+  const { t } = useT();
   const [file, setFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -58,17 +60,13 @@ export default function Upload() {
       const asset = res.assets[0];
 
       if (!looksLikeAudio(asset)) {
-        setErrorMsg(
-          `Fichier non reconnu comme audio (${asset.name}). Formats supportés : MP3, WAV, M4A, AAC, OGG, FLAC, AIFF, OPUS.`
-        );
+        setErrorMsg(t("upload.error.notAudio", { name: asset.name }));
         return;
       }
 
       const sizeMb = (asset.size || 0) / 1024 / 1024;
       if (sizeMb > MAX_MB) {
-        setErrorMsg(
-          `Fichier trop volumineux (${sizeMb.toFixed(1)} MB). Limite : ${MAX_MB} MB. Découpe la piste ou utilise un extrait.`
-        );
+        setErrorMsg(t("upload.error.tooBig", { size: sizeMb.toFixed(1), max: MAX_MB }));
         return;
       }
 
@@ -96,7 +94,7 @@ export default function Upload() {
       setAnalyzing(true);
       const base64 = await readUriAsBase64(file.uri);
       if (!base64 || base64.length < 500) {
-        throw new Error("Fichier vide ou illisible");
+        throw new Error(t("upload.error.empty"));
       }
 
       const name = file.name || `track.${extOf(file.uri) || "m4a"}`;
@@ -124,7 +122,7 @@ export default function Upload() {
         <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>UPLOAD AUDIO</Text>
+        <Text style={styles.title}>{t("upload.title")}</Text>
         <View style={styles.iconBtn} />
       </View>
 
@@ -134,12 +132,12 @@ export default function Upload() {
             <Ionicons name="musical-notes" size={48} color={colors.secondary} />
           </View>
           <Text style={styles.dzTitle} testID="dz-title">
-            {file ? file.name : "Sélectionne un fichier audio"}
+            {file ? file.name : t("upload.dz.pick")}
           </Text>
           <Text style={styles.dzSub}>
             {file
               ? `${((file.size || 0) / 1024 / 1024).toFixed(2)} MB`
-              : `MP3 · WAV · M4A · AAC · OGG · FLAC · Max ${MAX_MB} MB`}
+              : t("upload.dz.formats", { n: MAX_MB })}
           </Text>
 
           <TouchableOpacity
@@ -149,7 +147,7 @@ export default function Upload() {
             disabled={analyzing}
           >
             <Ionicons name="folder-open-outline" size={18} color="#0A0A0A" />
-            <Text style={styles.pickBtnText}>{file ? "CHANGER" : "PARCOURIR"}</Text>
+            <Text style={styles.pickBtnText}>{file ? t("upload.btn.change") : t("upload.btn.browse")}</Text>
           </TouchableOpacity>
         </View>
 
@@ -170,23 +168,19 @@ export default function Upload() {
           {analyzing ? (
             <>
               <ActivityIndicator color="#0A0A0A" />
-              <Text style={styles.ctaText}>ANALYSE…</Text>
+              <Text style={styles.ctaText}>{t("upload.btn.analyzing")}</Text>
             </>
           ) : (
             <>
               <Ionicons name="flash" size={18} color="#0A0A0A" />
-              <Text style={styles.ctaText}>ANALYSER MAINTENANT</Text>
+              <Text style={styles.ctaText}>{t("upload.btn.analyze")}</Text>
             </>
           )}
         </TouchableOpacity>
 
-        <Text style={styles.note}>
-          BPM réel détecté via librosa · analyse IA via GPT-5.2
-        </Text>
+        <Text style={styles.note}>{t("upload.note")}</Text>
         {Platform.OS === "ios" && (
-          <Text style={styles.hint}>
-            💡 Sur iPhone : depuis l&apos;app Fichiers, appuie longtemps sur une chanson téléchargée → « Partager » → PitchLab, ou parcours directement iCloud Drive / Téléchargements.
-          </Text>
+          <Text style={styles.hint}>{t("upload.hint.ios")}</Text>
         )}
       </View>
     </SafeAreaView>

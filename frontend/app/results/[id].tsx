@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeInDown, FadeIn } from "react-native-reanimated";
 import { colors, radius, spacing, BACKEND_URL } from "../../src/theme";
+import { useT } from "../../src/i18n";
 
 type Result = {
   id: string;
@@ -43,6 +44,7 @@ const monoFont = Platform.select({ ios: "Menlo", android: "monospace", default: 
 export default function ResultsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { t } = useT();
   const [data, setData] = useState<Result | null>(null);
   const [tab, setTab] = useState<"concept" | "marketing" | "suno">("concept");
 
@@ -60,7 +62,7 @@ export default function ResultsScreen() {
       <SafeAreaView style={[styles.safe, { justifyContent: "center", alignItems: "center" }]}>
         <ActivityIndicator size="large" color={colors.secondary} />
         <Text style={{ color: colors.textDim, marginTop: 12, letterSpacing: 2, fontSize: 11 }}>
-          CHARGEMENT…
+          {t("results.loading")}
         </Text>
       </SafeAreaView>
     );
@@ -83,7 +85,7 @@ export default function ResultsScreen() {
         <TouchableOpacity testID="back-btn" onPress={() => router.replace("/")} style={styles.iconBtn}>
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>ANALYSE</Text>
+        <Text style={styles.headerTitle}>{t("results.title")}</Text>
         <TouchableOpacity testID="share-btn" onPress={sharePitch} style={styles.iconBtn}>
           <Ionicons name="share-outline" size={20} color={colors.text} />
         </TouchableOpacity>
@@ -102,14 +104,14 @@ export default function ResultsScreen() {
           <View style={{ flex: 1 }}>
             <Text style={styles.titleText} numberOfLines={2} testID="result-title">{data.title}</Text>
             <Text style={styles.sourceTag}>
-              {data.source.toUpperCase()} · {data.bpm_source === "librosa" ? "BPM MESURÉ" : "BPM IA"}
+              {data.source.toUpperCase()} · {data.bpm_source === "librosa" ? t("results.bpm.source.librosa") : t("results.bpm.source.ai")}
             </Text>
           </View>
         </Animated.View>
 
         {/* BPM Hero */}
         <Animated.View entering={FadeInDown.duration(500)} style={styles.bpmHero}>
-          <Text style={styles.bpmLabel}>BPM</Text>
+          <Text style={styles.bpmLabel}>{t("results.bpm.label")}</Text>
           <Text style={[styles.bpmValue, { fontFamily: monoFont }]} testID="bpm-value">
             {Math.round(data.bpm)}
           </Text>
@@ -121,21 +123,21 @@ export default function ResultsScreen() {
 
         {/* Stats grid */}
         <Animated.View entering={FadeInDown.delay(100).duration(500)} style={styles.bento}>
-          <Stat label="KEY" value={data.key} icon="key-outline" color={colors.primary} />
+          <Stat label={t("results.stat.key")} value={data.key} icon="key-outline" color={colors.primary} />
           <Stat
-            label="ENERGY"
+            label={t("results.stat.energy")}
             value={`${Math.round(data.energy * 100)}%`}
             icon="flash-outline"
             color={colors.accent}
           />
-          <Stat label="GENRE" value={data.genre} icon="color-palette-outline" color={colors.secondary} />
-          <Stat label="MOOD" value={data.mood} icon="happy-outline" color={colors.primary} />
+          <Stat label={t("results.stat.genre")} value={data.genre} icon="color-palette-outline" color={colors.secondary} />
+          <Stat label={t("results.stat.mood")} value={data.mood} icon="happy-outline" color={colors.primary} />
         </Animated.View>
 
         {/* Sub-genres */}
         {data.sub_genres?.length > 0 && (
           <Animated.View entering={FadeInDown.delay(150)} style={styles.section}>
-            <Text style={styles.sectionLabel}>SOUS-GENRES</Text>
+            <Text style={styles.sectionLabel}>{t("results.section.subgenres")}</Text>
             <View style={styles.chipRow}>
               {data.sub_genres.map((g, i) => (
                 <View key={i} style={styles.chip}>
@@ -149,7 +151,7 @@ export default function ResultsScreen() {
         {/* Instruments */}
         {data.instruments?.length > 0 && (
           <Animated.View entering={FadeInDown.delay(200)} style={styles.section}>
-            <Text style={styles.sectionLabel}>INSTRUMENTS DÉTECTÉS</Text>
+            <Text style={styles.sectionLabel}>{t("results.section.instruments")}</Text>
             <View style={styles.chipRow}>
               {data.instruments.map((g, i) => (
                 <View key={i} style={[styles.chip, { borderColor: "rgba(34,211,238,0.3)" }]}>
@@ -171,21 +173,21 @@ export default function ResultsScreen() {
 
         {/* AI Pitch */}
         <Animated.View entering={FadeInDown.delay(300)} style={styles.pitchSection}>
-          <Text style={styles.sectionLabel}>AI PITCH STUDIO</Text>
+          <Text style={styles.sectionLabel}>{t("results.section.pitch")}</Text>
 
           <View style={styles.tabs}>
             {([
-              { k: "concept", label: "CONCEPT" },
-              { k: "marketing", label: "MARKETING" },
-              { k: "suno", label: "SUNO/UDIO" },
-            ] as const).map((t) => (
+              { k: "concept" as const, label: t("results.tab.concept") },
+              { k: "marketing" as const, label: t("results.tab.marketing") },
+              { k: "suno" as const, label: t("results.tab.suno") },
+            ]).map((item) => (
               <TouchableOpacity
-                key={t.k}
-                testID={`tab-${t.k}`}
-                onPress={() => setTab(t.k)}
-                style={[styles.tab, tab === t.k && styles.tabActive]}
+                key={item.k}
+                testID={`tab-${item.k}`}
+                onPress={() => setTab(item.k)}
+                style={[styles.tab, tab === item.k && styles.tabActive]}
               >
-                <Text style={[styles.tabText, tab === t.k && styles.tabTextActive]}>{t.label}</Text>
+                <Text style={[styles.tabText, tab === item.k && styles.tabTextActive]}>{item.label}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -194,7 +196,7 @@ export default function ResultsScreen() {
             <Text style={styles.pitchText}>{pitchText}</Text>
             <TouchableOpacity onPress={sharePitch} style={styles.copyBtn} testID="copy-pitch-btn">
               <Ionicons name="share-social-outline" size={14} color={colors.secondary} />
-              <Text style={styles.copyText}>PARTAGER</Text>
+              <Text style={styles.copyText}>{t("results.share")}</Text>
             </TouchableOpacity>
           </View>
         </Animated.View>
@@ -205,7 +207,7 @@ export default function ResultsScreen() {
           onPress={() => router.replace("/")}
         >
           <Ionicons name="add-circle-outline" size={18} color={colors.text} />
-          <Text style={styles.newBtnText}>NOUVELLE ANALYSE</Text>
+          <Text style={styles.newBtnText}>{t("results.new")}</Text>
         </TouchableOpacity>
       </ScrollView>
     </SafeAreaView>

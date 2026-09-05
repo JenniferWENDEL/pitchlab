@@ -12,6 +12,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
+import { useT } from "../src/i18n";
 
 type Item = {
   id: string;
@@ -28,6 +29,7 @@ const monoFont = Platform.select({ ios: "Menlo", android: "monospace", default: 
 
 export default function History() {
   const router = useRouter();
+  const { t } = useT();
   const [items, setItems] = useState<Item[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -52,7 +54,7 @@ export default function History() {
         <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>HISTORIQUE</Text>
+        <Text style={styles.title}>{t("history.title")}</Text>
         <View style={styles.iconBtn} />
       </View>
 
@@ -67,8 +69,8 @@ export default function History() {
         ListEmptyComponent={
           <View style={styles.empty} testID="empty-state">
             <Ionicons name="albums-outline" size={48} color={colors.textMuted} />
-            <Text style={styles.emptyTitle}>Aucune analyse</Text>
-            <Text style={styles.emptySub}>Tes tracks analysées apparaîtront ici.</Text>
+            <Text style={styles.emptyTitle}>{t("history.empty.title")}</Text>
+            <Text style={styles.emptySub}>{t("history.empty.sub")}</Text>
           </View>
         }
         renderItem={({ item }) => (

@@ -1,0 +1,37 @@
+{
+  "summary": "Full validation of the i18n + new pricing feature. Backend regression PASSED 5/5 (no changes vs iter_6). Frontend home + language picker WORK as spec'd: English default renders 'PITCHLAB', 'AI MUSIC ANALYZER · v1.0', 'Decode every / track.', 'CAPTURE MODE', 'LIVE MICROPHONE', 'UPLOAD FILE', 'SPOTIFY LINK', 'WHAT YOU GET', and Premium CTA '$1.95/mo, $19.95/yr or $99.95 lifetime'. Both testID='open-lang-btn' (globe) and testID='open-history-btn' (clock) exist top-right. LanguageModal opens with all 10 testID='lang-option-<code>' (en/fr/es/de/it/pt/nl/pl/sv/el) and English shows the active checkmark. Tapping lang-option-fr closes the modal and switches the home content to French: hero shows 'Décode chaque' + 'track.', section becomes 'MODE DE CAPTURE', premium description becomes 'Analyses illimitées · 1,95 $/mois, 19,95 $/an ou 99,95 $ à vie'. Choice persists across hard reload (AsyncStorage @pitchlab/lang). Paywall shows the 3 offer cards (offer-premium_monthly $1.95, offer-premium_yearly $19.95, offer-premium_lifetime $99.95). BUG FOUND on /paywall: plan names, badges and perks do NOT update when the language changes — they stay frozen in English (see below). Prices and CTA text localize correctly.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [
+      {
+        "component": "paywall.tsx",
+        "issue": "When language is French (or any non-English), plan names ('MONTHLY'/'YEARLY'/'LIFETIME'), badges ('MOST POPULAR'/'BEST VALUE') and perk strings ('Unlimited analyses', 'Real BPM & key', 'Full AI pitch', 'Unlimited history', 'Everything in Monthly', 'Save 15% vs monthly', 'All future features', 'Priority support', 'One-time payment') render in ENGLISH even though hero, sub and CTA render in French. Prices ($1.95/$19.95/$99.95) are correct.",
+        "testID": "offer-premium_monthly, offer-premium_yearly, offer-premium_lifetime",
+        "priority": "HIGH"
+      }
+    ],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/regression_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix /app/frontend/app/paywall.tsx offers state so it re-computes when `lang` changes. Root cause: `const [offers, setOffers] = useState<PackageOffer[]>(FALLBACK_OFFERS)` at line 76 seeds state ONCE from the very first render (lang='en' before AsyncStorage hydration). When lang later becomes 'fr', FALLBACK_OFFERS is recomputed but `offers` state is never updated, so the .map(o => …) at line 190 keeps rendering the initial English titles/badges/perks. Fix options: (a) derive offers directly from t() each render (drop useState and compute a const from `lang`), OR (b) add a `useEffect(() => setOffers(FALLBACK_OFFERS), [lang])` so state resets whenever the language changes, OR (c) call `useT()` inside a useMemo keyed on `lang` and skip the fallback state entirely when RC is unavailable. Recommended: option (a) — simplest, no stale-state risk. After fix, retest by switching to fr and reloading /paywall: 'MENSUEL', 'ANNUEL', 'À VIE', 'PLUS POPULAIRE', 'MEILLEURE OFFRE', 'Analyses illimitées', '/ mois', '/ an', 'paiement unique' should all appear."
+  ],
+  "critical_code_review_comments": [
+    "paywall.tsx L76 useState(FALLBACK_OFFERS) — non-lazy initializer captures the initial render's `t`; combined with the fact that FALLBACK_OFFERS is a plain const declared inside the component body, state is seeded before the language context hydrates from AsyncStorage. Any downstream reactivity to lang change is lost.",
+    "i18n/index.tsx L22-33 — I18nProvider ships with `lang='en'` default and only updates after AsyncStorage read; that's fine, but every consumer that stores translated strings in useState instead of reading via t() will be affected the same way. Recommend an explicit note in the i18n README (or a lint rule) to always call t() at render, never memoize into state.",
+    "translations.ts — es/de/it/pt/nl/pl/sv/el dicts are much smaller than en/fr (missing many keys). The English fallback in translate() will kick in and mix languages on screens. Not a blocker per this task (spec only required en+fr strict), but worth documenting for the main agent so pt/pl/etc. users don't see half-English screens.",
+    "paywall.tsx L96-107 — the RC-driven mapping path also builds an offers array once and setOffers()'s it; same stale-language issue would recur if RC comes back after a language change. Should regenerate on lang change too."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (5/5 regression pytest)", "frontend": "~90% (home + LanguageModal + AsyncStorage persistence + paywall prices work; paywall plan/badge/perk strings localization broken)"},
+  "seed_data_creation": "None. Regression tests self-clean.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "After the paywall fix, retest: (1) set language to fr via lang-option-fr, (2) navigate to /paywall, (3) verify 'MENSUEL', 'ANNUEL', 'À VIE', 'PLUS POPULAIRE', 'MEILLEURE OFFRE', 'Analyses illimitées', 'BPM & tonalité réels', 'Historique illimité', '/ mois', '/ an', 'paiement unique' all render. Also verify other codes (es, de) show at least the localized period/plan strings that exist in their smaller dicts (fall back to English for unmapped keys is expected). Backend URL: https://genre-finder-3.preview.emergentagent.com; run `pytest backend/tests/regression_test.py -v` (~32s) for regression.",
+  "rca_of_issue": "paywall.tsx line 76 `useState<PackageOffer[]>(FALLBACK_OFFERS)` snapshots the offers array using the very first render's translation function. Because I18nProvider defaults to lang='en' and only reads the stored fr value from AsyncStorage in a mount-time useEffect, Paywall's very first render always sees English. The state is set once and never re-seeded on subsequent lang changes, so the .map() render keeps producing English plan names/badges/perks. Only the elements rendered directly by t() at each render (heroTitle/heroSub/cta/legal/etc.) reflect the current language, which is why the screenshot shows a hybrid French-header/English-cards paywall."
+}

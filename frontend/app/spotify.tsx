@@ -14,15 +14,17 @@ import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
+import { useT } from "../src/i18n";
 
 export default function SpotifyScreen() {
   const router = useRouter();
+  const { t } = useT();
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
 
   const analyze = async () => {
     if (!url.includes("spotify.com")) {
-      Alert.alert("URL invalide", "Colle un lien Spotify (https://open.spotify.com/track/…)");
+      Alert.alert(t("spotify.error.invalid"), t("spotify.placeholder"));
       return;
     }
     try {
@@ -54,7 +56,7 @@ export default function SpotifyScreen() {
           <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.iconBtn}>
             <Ionicons name="chevron-back" size={22} color={colors.text} />
           </TouchableOpacity>
-          <Text style={styles.title}>SPOTIFY LINK</Text>
+          <Text style={styles.title}>{t("spotify.title")}</Text>
           <View style={styles.iconBtn} />
         </View>
 
@@ -63,10 +65,8 @@ export default function SpotifyScreen() {
             <Ionicons name="logo-spotify" size={64} color={colors.accent} />
           </View>
 
-          <Text style={styles.heroTitle}>Colle un lien Spotify</Text>
-          <Text style={styles.heroSub}>
-            L'IA analyse le titre, devine BPM / tonalité et génère pitch concept, marketing et prompt Suno/Udio.
-          </Text>
+          <Text style={styles.heroTitle}>{t("spotify.hero.title")}</Text>
+          <Text style={styles.heroSub}>{t("spotify.hero.sub")}</Text>
 
           <View style={styles.inputBox}>
             <Ionicons name="link" size={18} color={colors.textDim} />
@@ -75,7 +75,7 @@ export default function SpotifyScreen() {
               style={styles.input}
               value={url}
               onChangeText={setUrl}
-              placeholder="https://open.spotify.com/track/…"
+              placeholder={t("spotify.placeholder")}
               placeholderTextColor={colors.textMuted}
               autoCapitalize="none"
               autoCorrect={false}
@@ -98,21 +98,19 @@ export default function SpotifyScreen() {
             {loading ? (
               <>
                 <ActivityIndicator color="#0A0A0A" />
-                <Text style={styles.ctaText}>ANALYSE…</Text>
+                <Text style={styles.ctaText}>{t("spotify.btn.analyzing")}</Text>
               </>
             ) : (
               <>
                 <Ionicons name="sparkles" size={18} color="#0A0A0A" />
-                <Text style={styles.ctaText}>ANALYSER</Text>
+                <Text style={styles.ctaText}>{t("spotify.btn.analyze")}</Text>
               </>
             )}
           </TouchableOpacity>
 
           <View style={styles.tipBox}>
             <Ionicons name="information-circle-outline" size={16} color={colors.secondary} />
-            <Text style={styles.tipText}>
-              Pour un BPM mesuré réel, utilise plutôt l'upload du fichier audio.
-            </Text>
+            <Text style={styles.tipText}>{t("spotify.tip")}</Text>
           </View>
         </View>
       </KeyboardAvoidingView>

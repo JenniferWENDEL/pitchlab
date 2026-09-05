@@ -28,11 +28,13 @@ import Animated, {
 } from "react-native-reanimated";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import Waveform from "../src/components/Waveform";
+import { useT } from "../src/i18n";
 
 const AUTO_STOP_SEC = 20;
 
 export default function Record() {
   const router = useRouter();
+  const { t } = useT();
   const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const recorderState = useAudioRecorderState(audioRecorder);
 
@@ -52,7 +54,7 @@ export default function Record() {
       try {
         const { granted } = await AudioModule.requestRecordingPermissionsAsync();
         if (!granted) {
-          setErrorMsg("Permission micro refusée. Active le micro dans les paramètres.");
+          setErrorMsg(t("record.error.permission"));
           return;
         }
         await setAudioModeAsync({
@@ -66,6 +68,7 @@ export default function Record() {
     return () => {
       cleanupTimers();
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -103,7 +106,7 @@ export default function Record() {
     try {
       const { granted } = await AudioModule.requestRecordingPermissionsAsync();
       if (!granted) {
-        setErrorMsg("Permission micro refusée. Active le micro dans les paramètres.");
+        setErrorMsg(t("record.error.permission"));
         return;
       }
       await setAudioModeAsync({
@@ -148,11 +151,11 @@ export default function Record() {
       setAnalyzing(true);
       await audioRecorder.stop();
       const uri = audioRecorder.uri;
-      if (!uri) throw new Error("Aucun fichier audio produit");
+      if (!uri) throw new Error(t("record.error.noFile"));
 
       const base64 = await readUriAsBase64(uri);
       if (!base64 || base64.length < 500) {
-        throw new Error("Enregistrement vide ou trop court");
+        throw new Error(t("record.error.empty"));
       }
 
       const rawExt = uri.split(".").pop()?.split("?")[0] || "m4a";
@@ -165,8 +168,8 @@ export default function Record() {
         body: JSON.stringify({ filename, audio_base64: base64 }),
       });
       if (!r.ok) {
-        const t = await r.text();
-        throw new Error(`Backend ${r.status}: ${t.slice(0, 200)}`);
+        const txt = await r.text();
+        throw new Error(`Backend ${r.status}: ${txt.slice(0, 200)}`);
       }
       const data = await r.json();
       router.replace(`/results/${data.id}`);
@@ -188,13 +191,13 @@ export default function Record() {
         <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.iconBtn}>
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
-        <Text style={styles.title}>LIVE CAPTURE</Text>
+        <Text style={styles.title}>{t("record.title")}</Text>
         <View style={styles.iconBtn} />
       </View>
 
       <View style={styles.body}>
         <Text style={styles.subLabel} testID="status-label">
-          {analyzing ? "ANALYSE…" : isRecording ? `AUTO-STOP DANS ${remaining}s` : "PRÊT À ÉCOUTER"}
+          {analyzing ? t("record.status.analyzing") : isRecording ? t("record.status.recording", { s: remaining }) : t("record.status.ready")}
         </Text>
 
         <View style={styles.waveBox}>
@@ -205,9 +208,7 @@ export default function Record() {
           {mm}:{ss}
         </Text>
         <Text style={styles.hint}>
-          {isRecording
-            ? `Capture 20s — analyse automatique dès que c'est fini.`
-            : "Place ton téléphone près de la source audio."}
+          {isRecording ? t("record.hint.recording") : t("record.hint.ready")}
         </Text>
 
         {errorMsg && (
@@ -242,8 +243,8 @@ export default function Record() {
           ) : (
             <View style={styles.analyzeBox} testID="analyzing-state">
               <ActivityIndicator size="large" color={colors.secondary} />
-              <Text style={styles.analyzeText}>ANALYSE EN COURS…</Text>
-              <Text style={styles.analyzeSub}>Détection BPM, tonalité et IA GPT-5.2</Text>
+              <Text style={styles.analyzeText}>{t("record.analyze.text")}</Text>
+              <Text style={styles.analyzeSub}>{t("record.analyze.sub")}</Text>
             </View>
           )}
         </View>

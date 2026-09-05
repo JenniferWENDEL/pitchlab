@@ -1,0 +1,26 @@
+{
+  "summary": "BUG RETEST PASSED. paywall.tsx localization bug from iteration_7 is FIXED. Switching to French via home globe (lang-option-fr) then navigating to /paywall now renders every required French string: hero 'Débloque tout PitchLab' + 'Analyses illimitées, pitch IA complet...', plan names 'MENSUEL' / 'ANNUEL' / 'À VIE', periods '/ mois' / '/ an' / 'paiement unique', badges 'PLUS POPULAIRE' / 'MEILLEURE OFFRE', perks 'Analyses illimitées', 'BPM & tonalité réels', 'Pitch IA complet', 'Historique illimité', 'Tout du mensuel', 'Économise 15% vs mensuel', 'Toutes les futures features', 'Support prioritaire', 'Paiement unique', CTA 'CHOISIR CETTE OFFRE', restore 'Restaurer mes achats', legal links 'Politique de confidentialité' / 'Conditions d'utilisation'. Prices remain USD ($1.95 / $19.95 / $99.95). Switching back to English restores every English label (MONTHLY/YEARLY/LIFETIME, / month, / year, one time, MOST POPULAR, BEST VALUE, all perks, CHOOSE THIS PLAN, Restore purchases, Privacy Policy, Terms of Use). Backend regression: 5/5 pytest passed on /api/, /api/history (no _id leak), /api/analyze/audio (record- prefix → librosa BPM), /api/analysis/{id} 404, /api/analyze/audio rejects tiny payload. No new backend or frontend issues detected.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/regression_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "translations.ts: es/de/it/pt/nl/pl/sv/el dicts are still much thinner than en/fr — many keys fall through to English (e.g. paywall.perk.unlimited/real/aiPitch/history/saveVs/oneTime/future/priority/everything, hero.title/sub, restore, legal, msg.*). Users in those languages will see mixed English/local strings on /paywall. Not in scope of this bug but worth prioritizing next.",
+    "paywall.tsx now correctly recomputes FALLBACK_OFFERS at every render via t() and reactively rebuilds rcOffers via useEffect keyed on [pkgMap, t]. Clean fix, no stale state remaining."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (5/5 regression pytest)", "frontend": "100% (paywall FR + EN full localization + persistence)"},
+  "seed_data_creation": "None. Regression tests self-clean.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Paywall i18n bug is closed. If iterating further, next area to harden is completing translations.ts for es/de/it/pt/nl/pl/sv/el (missing paywall.perk.* / paywall.hero.* / paywall.msg.* / paywall.restore / paywall.legal / paywall.info.previewOnly / privacy.* / terms.* keys). Preview URL: https://genre-finder-3.preview.emergentagent.com. Backend regression command: `pytest /app/backend/tests/regression_test.py -v` (~12s).",
+  "rca_of_issue": "Previous bug (iter_7) caused by `useState<PackageOffer[]>(FALLBACK_OFFERS)` snapshotting the offers array at first render (lang='en' before AsyncStorage hydration). Fix in paywall.tsx: (1) FALLBACK_OFFERS is now a const declared inside the component body so it is rebuilt every render with the current t(); (2) offers is derived at render as `const offers = rcOffers ?? FALLBACK_OFFERS` — no useState snapshot; (3) rcOffers is only computed from RC packages in a useEffect keyed on [pkgMap, t] so localization stays fresh even after RevenueCat responds. Verified via Playwright on 375x667 mobile viewport."
+}
