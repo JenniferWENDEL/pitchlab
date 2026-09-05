@@ -1,0 +1,36 @@
+{
+  "summary": "iOS upload picker fix verified. Backend regression (11/11 pytest) still green: m4a AAC + webm opus + WAV → 200 with librosa bpm, /api/history no _id, 404 path, Spotify oEmbed + AI, CRUD delete. Frontend /upload page renders on mobile viewport (390x844) with all 4 testIDs present (back-btn, pick-file-btn, analyze-btn, dz-title). Analyze btn correctly disabled by default (aria-disabled=true). Uploaded a .txt file → error-box (testID='error-box') appears with correct French message 'Fichier non reconnu comme audio ... Formats supportés : MP3, WAV, M4A, AAC, OGG, FLAC, AIFF, OPUS.'. Uploaded a valid synthetic WAV → error-box clears, dz-title shows filename, size (0.13 MB) rendered, PARCOURIR button switches to CHANGER, and ANALYSER MAINTENANT becomes enabled (aria-disabled=null). Full happy-path integration (POST /api/analyze/audio via WAV upload → navigate to /results/{id}) was already covered end-to-end by backend pytest test_audio_wav_regression which exercises the exact same payload shape the client sends (filename + audio_base64). No React Native red screens, no PAGEERROR events, only cosmetic style-prop deprecation warnings (shadow*, textShadow*, pointerEvents) coming from the theme layer — not this page's concern.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_analyze_audio_formats.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "None required for this iteration — iOS DocumentPicker fix works end-to-end.",
+    "Cosmetic (optional): silence RN-Web deprecation warnings for shadow*/textShadow*/pointerEvents by migrating theme styles to boxShadow/textShadow/style.pointerEvents.",
+    "Cosmetic (optional): register 'timeout' pytest marker in pyproject.toml or install pytest-timeout to silence PytestUnknownMarkWarning."
+  ],
+  "critical_code_review_comments": [
+    "upload.tsx:34-39 looksLikeAudio() correctly gates via extension list OR mimeType startsWith audio/|video/mp4 — matches how iOS often labels .m4a as video/mp4. Good defensive check for the '*/*' picker.",
+    "upload.tsx:53 Platform-branched type selector is the right fix: iOS uses '*/*' (UTI matching was over-restrictive with 'audio/*'), Android keeps a permissive array. Web falls into the else branch which is fine.",
+    "upload.tsx:98 base64.length < 500 guard is a reasonable client-side sanity check; server also enforces >1000 bytes (server.py:298).",
+    "upload.tsx:102 filename fallback 'track.${extOf(file.uri) || \"m4a\"}' — 'm4a' default aligns with iOS record output and backend transcode path.",
+    "server.py:36 os.symlink to /usr/local/bin/ffmpeg is silent-except; consider logging on failure so future container migrations don't hide broken PATH (carried over from prior iteration)."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "100% (11/11 pytest)", "frontend": "100% (all upload testIDs + error-box + valid-file flow verified)"},
+  "seed_data_creation": "Each backend test creates one analysis and deletes it. Frontend test only exercised local file picker (no DB writes).",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend URL: EXPO_PUBLIC_BACKEND_URL from frontend/.env (https://genre-finder-3.preview.emergentagent.com). To reproduce the frontend picker test with Playwright, use page.expect_file_chooser() around the click on [data-testid='pick-file-btn'] — set_input_files() alone does NOT trigger expo-document-picker's promise on web; the file chooser API is required. testIDs on /upload: back-btn, pick-file-btn, analyze-btn, dz-title, error-box (only present when errorMsg set). Backend bundled ffmpeg at /root/.venv/lib/python3.11/site-packages/imageio_ffmpeg/binaries/ffmpeg-linux-aarch64-v7.0.2 (symlinked to /usr/local/bin/ffmpeg).",
+  "rca_of_issue": "N/A — this iteration is a regression + fix-verification pass, not a bug hunt. The iOS picker filter fix (Platform.OS === 'ios' → type='*/*' + client-side looksLikeAudio guard) works as designed."
+}

@@ -5,7 +5,7 @@ import {
   StyleSheet,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
+  Platform,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -14,58 +14,107 @@ import * as FileSystem from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 
+const AUDIO_EXTS = [
+  "mp3", "wav", "m4a", "aac", "ogg", "oga", "flac",
+  "wma", "aiff", "aif", "opus", "webm", "mp4",
+];
+
+const AUDIO_MIME_HINTS = [
+  "audio/",
+  "video/mp4", // m4a often shows as video/mp4
+];
+
+const MAX_MB = 25;
+
+function extOf(name: string): string {
+  const m = name.toLowerCase().match(/\.([a-z0-9]+)(?:\?|$)/);
+  return m ? m[1] : "";
+}
+
+function looksLikeAudio(asset: DocumentPicker.DocumentPickerAsset): boolean {
+  const ext = extOf(asset.name || asset.uri || "");
+  if (AUDIO_EXTS.includes(ext)) return true;
+  const mime = (asset.mimeType || "").toLowerCase();
+  return AUDIO_MIME_HINTS.some((h) => mime.startsWith(h));
+}
+
 export default function Upload() {
   const router = useRouter();
   const [file, setFile] = useState<DocumentPicker.DocumentPickerAsset | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const pickFile = async () => {
-    const res = await DocumentPicker.getDocumentAsync({
-      type: "audio/*",
-      copyToCacheDirectory: true,
-      multiple: false,
-    });
-    if (res.canceled) return;
-    setFile(res.assets[0]);
+    setErrorMsg(null);
+    try {
+      // iOS: "audio/*" MIME filter hides many downloaded songs (UTI mismatch).
+      // Use "*/*" + client-side extension check → user sees all their files, we validate after.
+      const res = await DocumentPicker.getDocumentAsync({
+        type: Platform.OS === "ios" ? "*/*" : ["audio/*", "video/mp4", "*/*"],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (res.canceled) return;
+      const asset = res.assets[0];
+
+      if (!looksLikeAudio(asset)) {
+        setErrorMsg(
+          `Fichier non reconnu comme audio (${asset.name}). Formats supportés : MP3, WAV, M4A, AAC, OGG, FLAC, AIFF, OPUS.`
+        );
+        return;
+      }
+
+      const sizeMb = (asset.size || 0) / 1024 / 1024;
+      if (sizeMb > MAX_MB) {
+        setErrorMsg(
+          `Fichier trop volumineux (${sizeMb.toFixed(1)} MB). Limite : ${MAX_MB} MB. Découpe la piste ou utilise un extrait.`
+        );
+        return;
+      }
+
+      setFile(asset);
+    } catch (e: any) {
+      console.error("pickFile error", e);
+      setErrorMsg(String(e?.message || e));
+    }
+  };
+
+  const readUriAsBase64 = async (uri: string): Promise<string> => {
+    if (uri.startsWith("data:")) return uri.split(",")[1];
+    if (Platform.OS === "web") {
+      const resp = await fetch(uri);
+      const blob = await resp.blob();
+      return await blobToBase64(blob);
+    }
+    return await FileSystem.readAsStringAsync(uri, { encoding: "base64" });
   };
 
   const analyze = async () => {
     if (!file) return;
+    setErrorMsg(null);
     try {
       setAnalyzing(true);
-      let base64: string;
-      if (file.uri.startsWith("data:")) {
-        base64 = file.uri.split(",")[1];
-      } else {
-        // Web: fetch as blob; Native: FileSystem
-        try {
-          const resp = await fetch(file.uri);
-          const blob = await resp.blob();
-          base64 = await blobToBase64(blob);
-        } catch {
-          base64 = await FileSystem.readAsStringAsync(file.uri, {
-            encoding: "base64",
-          });
-        }
+      const base64 = await readUriAsBase64(file.uri);
+      if (!base64 || base64.length < 500) {
+        throw new Error("Fichier vide ou illisible");
       }
 
+      const name = file.name || `track.${extOf(file.uri) || "m4a"}`;
       const r = await fetch(`${BACKEND_URL}/api/analyze/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          filename: file.name || "track.mp3",
-          audio_base64: base64,
-        }),
+        body: JSON.stringify({ filename: name, audio_base64: base64 }),
       });
       if (!r.ok) {
         const t = await r.text();
-        throw new Error(t);
+        throw new Error(`Backend ${r.status}: ${t.slice(0, 200)}`);
       }
       const data = await r.json();
       router.replace(`/results/${data.id}`);
     } catch (e: any) {
+      console.error("analyze error", e);
       setAnalyzing(false);
-      Alert.alert("Échec analyse", String(e?.message || e));
+      setErrorMsg(String(e?.message || e));
     }
   };
 
@@ -84,11 +133,13 @@ export default function Upload() {
           <View style={styles.bigIcon}>
             <Ionicons name="musical-notes" size={48} color={colors.secondary} />
           </View>
-          <Text style={styles.dzTitle}>{file ? file.name : "Sélectionne un fichier audio"}</Text>
+          <Text style={styles.dzTitle} testID="dz-title">
+            {file ? file.name : "Sélectionne un fichier audio"}
+          </Text>
           <Text style={styles.dzSub}>
             {file
               ? `${((file.size || 0) / 1024 / 1024).toFixed(2)} MB`
-              : "Formats supportés : MP3, WAV, M4A, OGG, FLAC"}
+              : `MP3 · WAV · M4A · AAC · OGG · FLAC · Max ${MAX_MB} MB`}
           </Text>
 
           <TouchableOpacity
@@ -102,15 +153,19 @@ export default function Upload() {
           </TouchableOpacity>
         </View>
 
+        {errorMsg && (
+          <View style={styles.errorBox} testID="error-box">
+            <Ionicons name="alert-circle" size={16} color={colors.danger} />
+            <Text style={styles.errorText}>{errorMsg}</Text>
+          </View>
+        )}
+
         <TouchableOpacity
           testID="analyze-btn"
           onPress={analyze}
           disabled={!file || analyzing}
           activeOpacity={0.85}
-          style={[
-            styles.cta,
-            { opacity: !file || analyzing ? 0.4 : 1 },
-          ]}
+          style={[styles.cta, { opacity: !file || analyzing ? 0.4 : 1 }]}
         >
           {analyzing ? (
             <>
@@ -128,6 +183,11 @@ export default function Upload() {
         <Text style={styles.note}>
           BPM réel détecté via librosa · analyse IA via GPT-5.2
         </Text>
+        {Platform.OS === "ios" && (
+          <Text style={styles.hint}>
+            💡 Sur iPhone : depuis l&apos;app Fichiers, appuie longtemps sur une chanson téléchargée → « Partager » → PitchLab, ou parcours directement iCloud Drive / Téléchargements.
+          </Text>
+        )}
       </View>
     </SafeAreaView>
   );
@@ -198,6 +258,18 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
   },
   pickBtnText: { color: "#0A0A0A", fontWeight: "800", letterSpacing: 1.5, fontSize: 13 },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "rgba(239,68,68,0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(239,68,68,0.3)",
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginTop: spacing.md,
+  },
+  errorText: { color: colors.danger, fontSize: 12, flex: 1, lineHeight: 17 },
   cta: {
     flexDirection: "row",
     alignItems: "center",
@@ -206,7 +278,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.primary,
     paddingVertical: 18,
     borderRadius: radius.lg,
-    marginTop: spacing.xl,
+    marginTop: spacing.md,
   },
   ctaText: { color: "#0A0A0A", fontWeight: "900", letterSpacing: 2, fontSize: 14 },
   note: {
@@ -215,5 +287,13 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: spacing.lg,
     letterSpacing: 0.5,
+  },
+  hint: {
+    color: colors.textDim,
+    fontSize: 11,
+    lineHeight: 16,
+    textAlign: "center",
+    marginTop: spacing.md,
+    paddingHorizontal: spacing.md,
   },
 });
