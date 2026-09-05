@@ -9,7 +9,13 @@ import {
 } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { Audio } from "expo-av";
+import {
+  useAudioRecorder,
+  useAudioRecorderState,
+  RecordingPresets,
+  AudioModule,
+  setAudioModeAsync,
+} from "expo-audio";
 import * as FileSystem from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
@@ -27,39 +33,38 @@ const AUTO_STOP_SEC = 20;
 
 export default function Record() {
   const router = useRouter();
-  const [permission, setPermission] = useState<boolean | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
+  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const recorderState = useAudioRecorderState(audioRecorder);
+
   const [elapsed, setElapsed] = useState(0);
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const recordingRef = useRef<Audio.Recording | null>(null);
+
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stoppingRef = useRef(false);
 
   const pulse = useSharedValue(1);
+  const isRecording = recorderState.isRecording;
 
   useEffect(() => {
     (async () => {
       try {
-        const { granted } = await Audio.requestPermissionsAsync();
-        setPermission(granted);
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: true,
-          playsInSilentModeIOS: true,
+        const { granted } = await AudioModule.requestRecordingPermissionsAsync();
+        if (!granted) {
+          setErrorMsg("Permission micro refusée. Active le micro dans les paramètres.");
+          return;
+        }
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
         });
       } catch (e) {
         console.warn("Audio init failed", e);
       }
     })();
     return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (autoStopRef.current) clearTimeout(autoStopRef.current);
-      // Cleanup dangling native recorder if still active
-      if (recordingRef.current) {
-        recordingRef.current.stopAndUnloadAsync().catch(() => {});
-        recordingRef.current = null;
-      }
+      cleanupTimers();
     };
   }, []);
 
@@ -96,31 +101,25 @@ export default function Record() {
   const startRecording = async () => {
     setErrorMsg(null);
     try {
-      const { granted } = await Audio.requestPermissionsAsync();
+      const { granted } = await AudioModule.requestRecordingPermissionsAsync();
       if (!granted) {
         setErrorMsg("Permission micro refusée. Active le micro dans les paramètres.");
         return;
       }
-      setPermission(true);
-
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
+      await setAudioModeAsync({
+        allowsRecording: true,
+        playsInSilentMode: true,
       });
 
-      const rec = new Audio.Recording();
-      await rec.prepareToRecordAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
-      await rec.startAsync();
-      recordingRef.current = rec;
+      await audioRecorder.prepareToRecordAsync();
+      audioRecorder.record();
       stoppingRef.current = false;
-      setIsRecording(true);
       setElapsed(0);
 
       timerRef.current = setInterval(() => {
         setElapsed((e) => e + 1);
       }, 1000);
 
-      // Auto-stop at AUTO_STOP_SEC
       autoStopRef.current = setTimeout(() => {
         stopAndAnalyze();
       }, AUTO_STOP_SEC * 1000);
@@ -131,15 +130,13 @@ export default function Record() {
   };
 
   const readUriAsBase64 = async (uri: string): Promise<string> => {
-    // Web: uri is a blob: URL → fetch + FileReader
     if (Platform.OS === "web") {
       const resp = await fetch(uri);
       const blob = await resp.blob();
       return await blobToBase64(blob);
     }
-    // Native: uri is file:// → use FileSystem
     return await FileSystem.readAsStringAsync(uri, {
-      encoding: FileSystem.EncodingType.Base64,
+      encoding: "base64",
     });
   };
 
@@ -148,17 +145,9 @@ export default function Record() {
     stoppingRef.current = true;
     cleanupTimers();
     try {
-      const rec = recordingRef.current;
-      if (!rec) {
-        stoppingRef.current = false;
-        return;
-      }
-      setIsRecording(false);
       setAnalyzing(true);
-
-      await rec.stopAndUnloadAsync();
-      const uri = rec.getURI();
-      recordingRef.current = null;
+      await audioRecorder.stop();
+      const uri = audioRecorder.uri;
       if (!uri) throw new Error("Aucun fichier audio produit");
 
       const base64 = await readUriAsBase64(uri);
@@ -166,7 +155,6 @@ export default function Record() {
         throw new Error("Enregistrement vide ou trop court");
       }
 
-      // Pick extension from URI
       const rawExt = uri.split(".").pop()?.split("?")[0] || "m4a";
       const ext = rawExt.length <= 5 ? rawExt.toLowerCase() : "m4a";
       const filename = `record-${Date.now()}.${ext}`;

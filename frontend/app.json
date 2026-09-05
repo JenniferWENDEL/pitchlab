@@ -35,7 +35,7 @@
     "plugins": [
       "expo-router",
       [
-        "expo-av",
+        "expo-audio",
         {
           "microphonePermission": "Analyser la musique en direct via le micro"
         }

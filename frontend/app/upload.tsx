@@ -44,7 +44,7 @@ export default function Upload() {
           base64 = await blobToBase64(blob);
         } catch {
           base64 = await FileSystem.readAsStringAsync(file.uri, {
-            encoding: FileSystem.EncodingType.Base64,
+            encoding: "base64",
           });
         }
       }
