@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro"
-      }
+      },
+      "bundleIdentifier": "com.emergent.genrefinder.nchixc"
     },
     "android": {
       "adaptiveIcon": {
@@ -20,7 +21,11 @@
         "backgroundColor": "#050505"
       },
       "edgeToEdgeEnabled": true,
-      "permissions": ["RECORD_AUDIO", "READ_EXTERNAL_STORAGE"]
+      "permissions": [
+        "RECORD_AUDIO",
+        "READ_EXTERNAL_STORAGE"
+      ],
+      "package": "com.emergent.genrefinder.nchixc"
     },
     "web": {
       "bundler": "metro",
@@ -43,7 +48,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#050505"
         }
-      ]
+      ],
+      "expo-font"
     ],
     "experiments": {
       "typedRoutes": true

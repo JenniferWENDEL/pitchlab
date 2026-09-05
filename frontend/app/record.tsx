@@ -6,11 +6,11 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Platform,
-  Alert,
 } from "react-native";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Audio } from "expo-av";
+import * as FileSystem from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, {
   useSharedValue,
@@ -23,28 +23,43 @@ import Animated, {
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import Waveform from "../src/components/Waveform";
 
+const AUTO_STOP_SEC = 20;
+
 export default function Record() {
   const router = useRouter();
   const [permission, setPermission] = useState<boolean | null>(null);
   const [isRecording, setIsRecording] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [analyzing, setAnalyzing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const recordingRef = useRef<Audio.Recording | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const autoStopRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stoppingRef = useRef(false);
 
   const pulse = useSharedValue(1);
 
   useEffect(() => {
     (async () => {
-      const { granted } = await Audio.requestPermissionsAsync();
-      setPermission(granted);
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-      });
+      try {
+        const { granted } = await Audio.requestPermissionsAsync();
+        setPermission(granted);
+        await Audio.setAudioModeAsync({
+          allowsRecordingIOS: true,
+          playsInSilentModeIOS: true,
+        });
+      } catch (e) {
+        console.warn("Audio init failed", e);
+      }
     })();
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
+      if (autoStopRef.current) clearTimeout(autoStopRef.current);
+      // Cleanup dangling native recorder if still active
+      if (recordingRef.current) {
+        recordingRef.current.stopAndUnloadAsync().catch(() => {});
+        recordingRef.current = null;
+      }
     };
   }, []);
 
@@ -67,45 +82,93 @@ export default function Record() {
     transform: [{ scale: pulse.value }],
   }));
 
+  const cleanupTimers = () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (autoStopRef.current) {
+      clearTimeout(autoStopRef.current);
+      autoStopRef.current = null;
+    }
+  };
+
   const startRecording = async () => {
+    setErrorMsg(null);
     try {
-      if (!permission) {
-        const { granted } = await Audio.requestPermissionsAsync();
-        if (!granted) {
-          Alert.alert("Permission refusée", "Active le micro dans les paramètres.");
-          return;
-        }
-        setPermission(true);
+      const { granted } = await Audio.requestPermissionsAsync();
+      if (!granted) {
+        setErrorMsg("Permission micro refusée. Active le micro dans les paramètres.");
+        return;
       }
+      setPermission(true);
+
+      await Audio.setAudioModeAsync({
+        allowsRecordingIOS: true,
+        playsInSilentModeIOS: true,
+      });
+
       const rec = new Audio.Recording();
       await rec.prepareToRecordAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
       await rec.startAsync();
       recordingRef.current = rec;
+      stoppingRef.current = false;
       setIsRecording(true);
       setElapsed(0);
-      timerRef.current = setInterval(() => setElapsed((e) => e + 1), 1000);
+
+      timerRef.current = setInterval(() => {
+        setElapsed((e) => e + 1);
+      }, 1000);
+
+      // Auto-stop at AUTO_STOP_SEC
+      autoStopRef.current = setTimeout(() => {
+        stopAndAnalyze();
+      }, AUTO_STOP_SEC * 1000);
     } catch (e: any) {
-      Alert.alert("Erreur", String(e?.message || e));
+      console.error("startRecording error", e);
+      setErrorMsg(String(e?.message || e));
     }
   };
 
-  const stopAndAnalyze = async () => {
-    try {
-      if (timerRef.current) clearInterval(timerRef.current);
-      const rec = recordingRef.current;
-      if (!rec) return;
-      setIsRecording(false);
-      setAnalyzing(true);
-      await rec.stopAndUnloadAsync();
-      const uri = rec.getURI();
-      if (!uri) throw new Error("Pas d'enregistrement");
-
-      // Fetch the file as blob → base64
+  const readUriAsBase64 = async (uri: string): Promise<string> => {
+    // Web: uri is a blob: URL → fetch + FileReader
+    if (Platform.OS === "web") {
       const resp = await fetch(uri);
       const blob = await resp.blob();
-      const base64 = await blobToBase64(blob);
+      return await blobToBase64(blob);
+    }
+    // Native: uri is file:// → use FileSystem
+    return await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+  };
 
-      const ext = (uri.split(".").pop() || "m4a").toLowerCase();
+  const stopAndAnalyze = async () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
+    cleanupTimers();
+    try {
+      const rec = recordingRef.current;
+      if (!rec) {
+        stoppingRef.current = false;
+        return;
+      }
+      setIsRecording(false);
+      setAnalyzing(true);
+
+      await rec.stopAndUnloadAsync();
+      const uri = rec.getURI();
+      recordingRef.current = null;
+      if (!uri) throw new Error("Aucun fichier audio produit");
+
+      const base64 = await readUriAsBase64(uri);
+      if (!base64 || base64.length < 500) {
+        throw new Error("Enregistrement vide ou trop court");
+      }
+
+      // Pick extension from URI
+      const rawExt = uri.split(".").pop()?.split("?")[0] || "m4a";
+      const ext = rawExt.length <= 5 ? rawExt.toLowerCase() : "m4a";
       const filename = `record-${Date.now()}.${ext}`;
 
       const r = await fetch(`${BACKEND_URL}/api/analyze/audio`, {
@@ -115,18 +178,21 @@ export default function Record() {
       });
       if (!r.ok) {
         const t = await r.text();
-        throw new Error(t);
+        throw new Error(`Backend ${r.status}: ${t.slice(0, 200)}`);
       }
       const data = await r.json();
       router.replace(`/results/${data.id}`);
     } catch (e: any) {
+      console.error("stopAndAnalyze error", e);
       setAnalyzing(false);
-      Alert.alert("Échec analyse", String(e?.message || e));
+      stoppingRef.current = false;
+      setErrorMsg(String(e?.message || e));
     }
   };
 
   const mm = String(Math.floor(elapsed / 60)).padStart(2, "0");
   const ss = String(elapsed % 60).padStart(2, "0");
+  const remaining = Math.max(0, AUTO_STOP_SEC - elapsed);
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
@@ -139,7 +205,9 @@ export default function Record() {
       </View>
 
       <View style={styles.body}>
-        <Text style={styles.subLabel}>{isRecording ? "ENREGISTREMENT…" : "PRÊT À ÉCOUTER"}</Text>
+        <Text style={styles.subLabel} testID="status-label">
+          {analyzing ? "ANALYSE…" : isRecording ? `AUTO-STOP DANS ${remaining}s` : "PRÊT À ÉCOUTER"}
+        </Text>
 
         <View style={styles.waveBox}>
           <Waveform active={isRecording} color={colors.secondary} />
@@ -150,9 +218,16 @@ export default function Record() {
         </Text>
         <Text style={styles.hint}>
           {isRecording
-            ? "Capture la musique pendant 15–30s pour le meilleur résultat."
+            ? `Capture 20s — analyse automatique dès que c'est fini.`
             : "Place ton téléphone près de la source audio."}
         </Text>
+
+        {errorMsg && (
+          <View style={styles.errorBox} testID="error-box">
+            <Ionicons name="alert-circle" size={16} color={colors.danger} />
+            <Text style={styles.errorText}>{errorMsg}</Text>
+          </View>
+        )}
 
         <View style={styles.controls}>
           {!analyzing ? (
@@ -194,7 +269,6 @@ function blobToBase64(blob: Blob): Promise<string> {
     const reader = new FileReader();
     reader.onloadend = () => {
       const result = reader.result as string;
-      // strip data:...;base64,
       const idx = result.indexOf(",");
       resolve(idx >= 0 ? result.slice(idx + 1) : result);
     };
@@ -255,6 +329,19 @@ const styles = StyleSheet.create({
     marginTop: spacing.sm,
     maxWidth: 280,
   },
+  errorBox: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 8,
+    backgroundColor: "rgba(239,68,68,0.1)",
+    borderWidth: 1,
+    borderColor: "rgba(239,68,68,0.3)",
+    borderRadius: radius.md,
+    padding: spacing.md,
+    marginTop: spacing.md,
+    maxWidth: 340,
+  },
+  errorText: { color: colors.danger, fontSize: 12, flex: 1, lineHeight: 17 },
   controls: { marginTop: spacing.xxl },
   recordBtn: {
     width: 110,

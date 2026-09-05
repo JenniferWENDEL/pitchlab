@@ -1,0 +1,44 @@
+{
+  "summary": "Regression tests for micro-analysis fix. Backend: 5/5 pytest tests pass — /api/, /api/history (no _id leak), /api/analyze/audio with record- prefix returns source=microphone & bpm_source=librosa, /api/analysis/{id} 404 path, small-payload 400 path. Frontend record page renders correctly on mobile viewport: all four testIDs (back-btn, status-label, record-timer, record-btn) present and visible; on tap the status label switches to 'AUTO-STOP DANS 17s' countdown, timer ticks from 00:00 to 00:03, waveform animates. Inline error-box path was NOT observed (headless Chrome granted mic in Playwright) but the code path exists in record.tsx. IMPORTANT INFRA NOTE: on entry the backend was completely DOWN (502) due to broken Python C-extension wheels (x86_64 wheels on aarch64 host) — reinstalled: numpy, pydantic_core, fastuuid, tiktoken, tokenizers, cffi/soundfile, scipy, soxr, llvmlite/numba, jiter. Backend is now healthy. Deprecated packages detected: expo-av (must migrate to expo-audio + expo-video).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "N/A (env)", "issue": "Backend venv had ~10 packages with x86_64 wheels on an aarch64 container. Fixed by force-reinstall, but requirements.txt does not pin versions of librosa/numba/scipy/etc. — a fresh redeploy on x86_64 will likely be fine but this arm64 env will break again after any dependency change."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "expo-av", "issue": "Deprecated. Console warns '[expo-av]: Expo AV has been deprecated and will be removed in SDK 54. Use the expo-audio and expo-video packages'. Reference: /app/frontend/app/record.tsx:13"},
+      {"component": "shadow* / textShadow* style props", "issue": "React Native Web deprecation warnings: use boxShadow / textShadow instead. Reference: /app/frontend/app/record.tsx:348-350 (shadowColor / shadowOpacity / shadowRadius / shadowOffset)"}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/regression_test.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Migrate expo-av → expo-audio (Audio.Recording API moves to expo-audio's useAudioRecorder hook). Update record.tsx accordingly.",
+    "Replace shadow* style props with boxShadow (single string) to silence RN Web deprecation warnings.",
+    "Pin native-dependency versions in backend/requirements.txt (numpy, scipy, numba, llvmlite, soxr, cffi, soundfile, jiter, fastuuid, tokenizers, tiktoken, pydantic-core) to avoid arch-wheel drift.",
+    "Optional: after 20s auto-stop, add a visible client-side 'Enregistrement terminé' toast before the /results navigation for better UX on slow AI responses (~15s)."
+  ],
+  "critical_code_review_comments": [
+    "record.tsx imports Alert but never uses it after the inline error-box refactor — remove the unused import.",
+    "record.tsx uses expo-av which will be removed in SDK 54 — migrate now, not later.",
+    "readUriAsBase64 assumes web URIs are blob:; if Expo ever returns a data URI, fetch() still works but base64 length check (>500) can pass even for silent noise — consider validating minimum file size in bytes rather than base64 chars.",
+    "Cleanup on unmount (useEffect return) clears timers but does NOT stopAndUnloadAsync on the recording ref — leaves a dangling native recording if user navigates back mid-record."
+  ],
+  "updated_files": [
+    "/app/backend/tests/regression_test.py (new)",
+    "Reinstalled Python packages in /root/.venv (numpy, pydantic_core, fastuuid, tiktoken, tokenizers, cffi, soundfile, scipy, soxr, llvmlite, numba, jiter) — no source code changes."
+  ],
+  "success_rate": {"backend": "100% (5/5)", "frontend": "100% (page renders, all testIDs, countdown visible, timer ticks)"},
+  "seed_data_creation": "Each backend test creates one analysis via a synthetic in-memory WAV (pure Python wave module, no numpy/soundfile) then deletes it. No leftover data.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend venv on this aarch64 container had numerous x86_64 wheels — if imports fail again, force-reinstall the affected packages. Playwright headless Chromium DOES grant microphone permission automatically for the preview host, so the record flow can be observed live in tests. The auto-stop timer runs client-side (setTimeout at 20s in startRecording); Playwright can wait 22s then check for router navigation to /results/{id}. AI call takes ~10-15s so the ANALYSE spinner will show briefly.",
+  "rca_of_issue": "User-reported 'l'analyse micro ne marche pas' was root-caused by: (1) previous code called Alert.alert which is not shown reliably on RN Web preview, and (2) no auto-stop timer so the user had to tap Stop manually. Fix in record.tsx introduces an inline error box (testID='error-box') and a setTimeout(20s) that calls stopAndAnalyze(). Verified working: countdown label shows 'AUTO-STOP DANS Xs', timer ticks, waveform animates."
+}
