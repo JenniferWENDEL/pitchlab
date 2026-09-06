@@ -79,6 +79,8 @@ class AnalysisResult(BaseModel):
     tempo_description: str
     energy_description: str
     origin_countries: List[str] = []
+    vocal_language: str = ""
+    vocal_language_country: str = ""
     pitch_concept: str
     pitch_marketing: str
     pitch_suno: str
@@ -249,7 +251,9 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str 
         "  \"sub_genres\": [\"sub1\", \"sub2\", \"sub3\"],\n"
         "  \"mood\": \"2-4 words mood\",\n"
         "  \"instruments\": [\"inst1\", \"inst2\", \"inst3\", \"inst4\"],\n"
-        "  \"origin_countries\": [\"country1\", \"country2\", \"country3\"],\n"
+        "  \"origin_countries\": [\"US\", \"GB\", \"FR\"],\n"
+        "  \"vocal_language\": \"language sung in the track (or 'Instrumental')\",\n"
+        "  \"vocal_language_country\": \"XX\",\n"
         "  \"tempo_description\": \"2-4 words tempo feel (e.g. Upbeat House, Slow Ballad)\",\n"
         "  \"energy_description\": \"2-4 words energy feel (e.g. Energetic & Driving)\",\n"
         "  \"ai_bpm_estimate\": 120,\n"
@@ -259,8 +263,13 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str 
         "  \"pitch_marketing\": \"A pitch paragraph aimed at labels, playlists curators and TikTok. 3-5 sentences with hooks and target audience.\",\n"
         "  \"pitch_suno\": \"A ready-to-paste prompt for Suno/Udio AI music generators (IN ENGLISH) including style tags, BPM, key, instruments and mood. One paragraph, packed with descriptors.\"\n"
         "}\n"
-        "For origin_countries: list 2-4 countries most associated with this genre's origin, "
-        "popularity, or key scene. Real countries only, no abbreviations."
+        "CRITICAL FOR origin_countries: return 2-4 ISO 3166-1 alpha-2 country codes ONLY "
+        "(e.g. 'US', 'GB', 'FR', 'JP', 'BR', 'DE', 'JM', 'ZA') associated with this genre's "
+        "origin, scene or popularity. NEVER return full names, only 2-letter codes uppercase.\n"
+        "CRITICAL FOR vocal_language_country: return ONE ISO 3166-1 alpha-2 code representing "
+        "the primary country of the language sung on the track (e.g. English → 'US' or 'GB', "
+        "French → 'FR', Spanish → 'ES', Portuguese → 'BR' or 'PT'). If purely instrumental, "
+        "return the empty string ''."
     )
 
 
@@ -346,6 +355,11 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
 
+    ai_origin = [c.upper() for c in (ai.get("origin_countries") or []) if isinstance(c, str) and len(c) == 2]
+    vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
+    if vocal_cc and len(vocal_cc) == 2 and vocal_cc not in ai_origin:
+        ai_origin.append(vocal_cc)
+
     result = AnalysisResult(
         title=title,
         source=source,
@@ -358,7 +372,9 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
-        origin_countries=ai.get("origin_countries", []),
+        origin_countries=ai_origin,
+        vocal_language=ai.get("vocal_language", ""),
+        vocal_language_country=vocal_cc,
         tempo_description=ai.get("tempo_description") or tempo_description(metrics["bpm"]),
         energy_description=ai.get("energy_description") or energy_description(metrics["energy"]),
         language=req.language,
@@ -392,6 +408,11 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
     ai_bpm = float(ai.get("ai_bpm_estimate") or 120)
     ai_key = ai.get("ai_key_estimate") or "C Major"
 
+    ai_origin = [c.upper() for c in (ai.get("origin_countries") or []) if isinstance(c, str) and len(c) == 2]
+    vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
+    if vocal_cc and len(vocal_cc) == 2 and vocal_cc not in ai_origin:
+        ai_origin.append(vocal_cc)
+
     result = AnalysisResult(
         title=title,
         source="spotify",
@@ -404,7 +425,9 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
-        origin_countries=ai.get("origin_countries", []),
+        origin_countries=ai_origin,
+        vocal_language=ai.get("vocal_language", ""),
+        vocal_language_country=vocal_cc,
         tempo_description=ai.get("tempo_description") or tempo_description(ai_bpm),
         energy_description=ai.get("energy_description") or energy_description(0.6),
         language=req.language,

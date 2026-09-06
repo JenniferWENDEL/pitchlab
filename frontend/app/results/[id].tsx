@@ -31,6 +31,8 @@ type Result = {
   mood: string;
   instruments: string[];
   origin_countries?: string[];
+  vocal_language?: string;
+  vocal_language_country?: string;
   tempo_description: string;
   energy_description: string;
   pitch_concept: string;
@@ -41,6 +43,16 @@ type Result = {
 };
 
 const monoFont = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }) as string;
+
+// Convert an ISO 3166-1 alpha-2 country code (e.g. "US") to its flag emoji ("🇺🇸")
+function codeToFlag(code: string): string {
+  if (!code || code.length !== 2) return "🏳️";
+  const cc = code.toUpperCase();
+  return String.fromCodePoint(
+    127397 + cc.charCodeAt(0),
+    127397 + cc.charCodeAt(1),
+  );
+}
 
 export default function ResultsScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -164,17 +176,28 @@ export default function ResultsScreen() {
           </Animated.View>
         )}
 
-        {/* Origin countries */}
+        {/* Origin countries (flags only) */}
         {data.origin_countries && data.origin_countries.length > 0 && (
           <Animated.View entering={FadeInDown.delay(220)} style={styles.section}>
             <Text style={styles.sectionLabel}>{t("results.section.origin")}</Text>
-            <View style={styles.chipRow}>
-              {data.origin_countries.map((c, i) => (
-                <View key={i} style={[styles.chip, { borderColor: "rgba(244,114,182,0.3)" }]}>
-                  <Ionicons name="location" size={12} color={colors.accent} />
-                  <Text style={[styles.chipText, { color: colors.accent }]}>{c}</Text>
-                </View>
-              ))}
+            <View style={styles.flagRow} testID="origin-flags">
+              {data.origin_countries.map((code, i) => {
+                const isVocal = data.vocal_language_country && code === data.vocal_language_country;
+                return (
+                  <View
+                    key={`${code}-${i}`}
+                    style={[styles.flagCell, isVocal && styles.flagCellVocal]}
+                    testID={`flag-${code}`}
+                  >
+                    <Text style={styles.flagEmoji}>{codeToFlag(code)}</Text>
+                    {isVocal && (
+                      <View style={styles.micDot}>
+                        <Ionicons name="mic" size={9} color="#0A0A0A" />
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           </Animated.View>
         )}
@@ -337,6 +360,36 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   chipText: { color: colors.primary, fontSize: 12, fontWeight: "600" },
+  flagRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  flagCell: {
+    width: 56,
+    height: 56,
+    borderRadius: radius.md,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: "rgba(244,114,182,0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    position: "relative",
+  },
+  flagCellVocal: {
+    borderColor: colors.primary,
+    backgroundColor: "rgba(168,85,247,0.10)",
+  },
+  flagEmoji: { fontSize: 32, lineHeight: 40 },
+  micDot: {
+    position: "absolute",
+    bottom: -4,
+    right: -4,
+    backgroundColor: colors.primary,
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 2,
+    borderColor: colors.bg,
+  },
   summaryBox: {
     flexDirection: "row",
     gap: 10,

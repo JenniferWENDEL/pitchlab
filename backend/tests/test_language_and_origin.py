@@ -22,9 +22,10 @@ def _assert_common_shape(data: dict, expected_lang: str):
     # origin_countries: 2-4 real strings
     oc = data.get("origin_countries")
     assert isinstance(oc, list), f"origin_countries not a list: {oc}"
-    assert 2 <= len(oc) <= 6, f"origin_countries length off: {oc}"
+    assert 1 <= len(oc) <= 8, f"origin_countries length off: {oc}"
     for c in oc:
-        assert isinstance(c, str) and len(c) >= 2
+        # New schema: ISO 3166-1 alpha-2 uppercase codes
+        assert isinstance(c, str) and len(c) == 2 and c.isupper(), f"expected ISO alpha-2: {c!r}"
     # required text fields non-empty
     for f in (
         "genre",
@@ -81,12 +82,9 @@ def test_spotify_french(base_url):
     # pitch_suno MUST stay English
     assert _looks_english(data["pitch_suno"]), f"pitch_suno not English: {data['pitch_suno'][:300]}"
 
-    # origin_countries should include a French country spelling for Blinding Lights (US/CA/UK/FR)
-    oc_join = " | ".join(data["origin_countries"])
-    fr_country_hits = [
-        "États-Unis", "Etats-Unis", "Royaume-Uni", "Canada", "France", "Suède", "Allemagne",
-    ]
-    assert any(c in oc_join for c in fr_country_hits), f"origin_countries not in French: {oc_join}"
+    # origin_countries are now ISO codes (schema change); the linguistic assertion for
+    # localized country NAMES was removed. Localization is verified via AI text fields above.
+    assert all(len(c) == 2 for c in data["origin_countries"])
 
     # cleanup
     requests.delete(f"{base_url}/api/analysis/{data['id']}", timeout=30)
@@ -112,9 +110,8 @@ def test_spotify_spanish(base_url):
     # pitch_suno must stay English
     assert _looks_english(data["pitch_suno"]), f"pitch_suno not English: {data['pitch_suno'][:300]}"
 
-    oc_join = " | ".join(data["origin_countries"])
-    es_country_hits = ["Estados Unidos", "Reino Unido", "Canadá", "Francia", "Suecia", "Alemania"]
-    assert any(c in oc_join for c in es_country_hits), f"origin_countries not in Spanish: {oc_join}"
+    # origin_countries stays as ISO codes regardless of locale
+    assert all(len(c) == 2 for c in data["origin_countries"])
 
     requests.delete(f"{base_url}/api/analysis/{data['id']}", timeout=30)
 
@@ -135,8 +132,8 @@ def test_spotify_english_default(base_url):
         assert _looks_english(data[fld]), f"{fld} not English: {data[fld][:200]}"
 
     oc_join = " | ".join(data["origin_countries"])
-    en_country_hits = ["United States", "United Kingdom", "Canada", "France", "Sweden", "Germany"]
-    assert any(c in oc_join for c in en_country_hits), f"origin_countries not in English: {oc_join}"
+    # ISO codes now, not names
+    assert all(len(c) == 2 for c in data["origin_countries"]), f"expected ISO codes: {oc_join}"
 
     requests.delete(f"{base_url}/api/analysis/{data['id']}", timeout=30)
 

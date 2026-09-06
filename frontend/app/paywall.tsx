@@ -30,12 +30,18 @@ export default function Paywall() {
   const { t } = useT();
 
   // Fallback offers with the new pricing structure
+  const [rcOffers, setRcOffers] = useState<PackageOffer[] | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const [pkgMap, setPkgMap] = useState<Record<string, any>>({});
+
   const FALLBACK_OFFERS: PackageOffer[] = [
     {
       identifier: "premium_monthly",
       title: t("paywall.plan.monthly"),
       price: "$1.95",
       period: t("paywall.period.month"),
+      badge: t("paywall.badge.popular"),
       perks: [
         t("paywall.perk.unlimited"),
         t("paywall.perk.real"),
@@ -48,8 +54,6 @@ export default function Paywall() {
       title: t("paywall.plan.yearly"),
       price: "$19.95",
       period: t("paywall.period.year"),
-      badge: t("paywall.badge.popular"),
-      highlight: false,
       perks: [
         t("paywall.perk.everything"),
         t("paywall.perk.saveVs"),
@@ -72,11 +76,6 @@ export default function Paywall() {
       ],
     },
   ];
-
-  const [rcOffers, setRcOffers] = useState<PackageOffer[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [pkgMap, setPkgMap] = useState<Record<string, any>>({});
 
   const rcAvailable = isRevenueCatAvailable();
 
@@ -107,12 +106,13 @@ export default function Paywall() {
       const id = p.identifier.toLowerCase();
       const isLife = /life/i.test(id);
       const isYear = /year|annual/i.test(id);
+      const isMonth = !isLife && !isYear;
       return {
         identifier: p.identifier,
         title: isLife ? t("paywall.plan.lifetime") : isYear ? t("paywall.plan.yearly") : t("paywall.plan.monthly"),
         price: p.product.priceString,
         period: isLife ? t("paywall.period.forever") : isYear ? t("paywall.period.year") : t("paywall.period.month"),
-        badge: isLife ? t("paywall.badge.best") : isYear ? t("paywall.badge.popular") : undefined,
+        badge: isLife ? t("paywall.badge.best") : isMonth ? t("paywall.badge.popular") : undefined,
         highlight: isLife,
         perks: isLife || isYear
           ? [t("paywall.perk.everything"), isLife ? t("paywall.perk.oneTime") : t("paywall.perk.saveVs"), t("paywall.perk.future"), t("paywall.perk.priority")]
