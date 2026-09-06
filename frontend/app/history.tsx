@@ -51,7 +51,11 @@ export default function History() {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <View style={styles.header}>
-        <TouchableOpacity testID="back-btn" onPress={() => router.back()} style={styles.iconBtn}>
+        <TouchableOpacity
+          testID="back-btn"
+          onPress={() => (router.canGoBack() ? router.back() : router.replace("/"))}
+          style={styles.iconBtn}
+        >
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t("history.title")}</Text>

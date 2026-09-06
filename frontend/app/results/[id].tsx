@@ -95,7 +95,7 @@ export default function ResultsScreen() {
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <View style={styles.header}>
-        <TouchableOpacity testID="back-btn" onPress={() => router.replace("/")} style={styles.iconBtn}>
+        <TouchableOpacity testID="back-btn" onPress={() => router.replace("/history")} style={styles.iconBtn}>
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{t("results.title")}</Text>

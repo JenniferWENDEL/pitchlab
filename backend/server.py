@@ -20,6 +20,7 @@ import imageio_ffmpeg
 from pydantic import BaseModel, Field
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
+from emergentintegrations.llm.openai.speech_to_text import OpenAISpeechToText
 
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / ".env")
@@ -123,8 +124,10 @@ def estimate_key(y: np.ndarray, sr: int) -> str:
     return KEY_NAMES[best]
 
 
-def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> dict:
-    """Run librosa analysis on raw audio bytes. Returns BPM, key, energy, duration."""
+def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
+    """Run librosa analysis on raw audio bytes.
+    Returns (metrics_dict, path_to_wav_for_whisper). Caller must delete the wav file.
+    """
     suffix = Path(filename).suffix.lower() or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(audio_bytes)
@@ -164,19 +167,21 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> dict:
 
         key = estimate_key(y, sr)
 
-        return {
+        metrics = {
             "bpm": round(tempo, 1),
             "key": key,
             "energy": round(energy, 3),
             "duration": round(duration, 2),
         }
     finally:
-        for p in (tmp_path, wav_path):
+        # Only delete the original if we transcoded (we keep the wav for Whisper)
+        if wav_path != tmp_path:
             try:
-                if os.path.exists(p):
-                    os.unlink(p)
+                os.unlink(tmp_path)
             except Exception:
                 pass
+
+    return metrics, wav_path
 
 
 # ---------------- AI helpers ----------------
@@ -211,6 +216,34 @@ SYSTEM_PROMPT = (
     "Use natural professional language inside the JSON values."
 )
 
+# Whisper sometimes returns full English language names instead of ISO codes; map them.
+FULL_LANG_TO_ISO = {
+    "english": "en", "french": "fr", "spanish": "es", "german": "de",
+    "italian": "it", "portuguese": "pt", "dutch": "nl", "polish": "pl",
+    "swedish": "sv", "greek": "el", "japanese": "ja", "korean": "ko",
+    "chinese": "zh", "mandarin": "zh", "cantonese": "zh", "russian": "ru",
+    "arabic": "ar", "hindi": "hi", "turkish": "tr", "vietnamese": "vi",
+    "thai": "th", "indonesian": "id", "hebrew": "he", "czech": "cs",
+    "danish": "da", "finnish": "fi", "hungarian": "hu", "norwegian": "no",
+    "romanian": "ro", "ukrainian": "uk", "bulgarian": "bg", "croatian": "hr",
+    "slovak": "sk", "lithuanian": "lt", "latvian": "lv", "estonian": "et",
+    "serbian": "sr", "slovenian": "sl", "malay": "ms", "tagalog": "tl",
+    "filipino": "tl", "persian": "fa", "farsi": "fa", "urdu": "ur",
+    "bengali": "bn", "tamil": "ta", "marathi": "mr", "telugu": "te",
+    "swahili": "sw", "catalan": "ca", "basque": "eu", "galician": "gl",
+    "afrikaans": "af",
+}
+
+
+def normalize_lang_code(raw: str) -> str:
+    if not raw:
+        return ""
+    s = raw.strip().lower()
+    if len(s) == 2 and s in LANG_TO_COUNTRY:
+        return s
+    return FULL_LANG_TO_ISO.get(s, "")
+
+
 LANG_LABELS = {
     "en": "English (US)",
     "fr": "French",
@@ -223,6 +256,76 @@ LANG_LABELS = {
     "sv": "Swedish",
     "el": "Greek",
 }
+
+# Whisper returns ISO 639-1 codes. Map to primary country ISO 3166-1 alpha-2.
+LANG_TO_COUNTRY = {
+    "en": "US", "fr": "FR", "es": "ES", "de": "DE", "it": "IT",
+    "pt": "PT", "nl": "NL", "pl": "PL", "sv": "SE", "el": "GR",
+    "ja": "JP", "ko": "KR", "zh": "CN", "ru": "RU", "ar": "SA",
+    "hi": "IN", "tr": "TR", "vi": "VN", "th": "TH", "id": "ID",
+    "he": "IL", "cs": "CZ", "da": "DK", "fi": "FI", "hu": "HU",
+    "no": "NO", "ro": "RO", "uk": "UA", "bg": "BG", "hr": "HR",
+    "sk": "SK", "lt": "LT", "lv": "LV", "et": "EE", "sr": "RS",
+    "sl": "SI", "ms": "MY", "tl": "PH", "fa": "IR", "ur": "PK",
+    "bn": "BD", "ta": "IN", "mr": "IN", "te": "IN", "sw": "KE",
+    "ca": "ES", "eu": "ES", "gl": "ES", "af": "ZA",
+}
+
+# Language code → localized language name for the 10 UI locales.
+LANG_NAMES = {
+    "en": {
+        "en": "English", "fr": "French", "es": "Spanish", "de": "German",
+        "it": "Italian", "pt": "Portuguese", "nl": "Dutch", "pl": "Polish",
+        "sv": "Swedish", "el": "Greek", "ja": "Japanese", "ko": "Korean",
+        "zh": "Chinese", "ru": "Russian", "ar": "Arabic", "hi": "Hindi",
+        "tr": "Turkish",
+    },
+    "fr": {
+        "en": "Anglais", "fr": "Français", "es": "Espagnol", "de": "Allemand",
+        "it": "Italien", "pt": "Portugais", "nl": "Néerlandais", "pl": "Polonais",
+        "sv": "Suédois", "el": "Grec", "ja": "Japonais", "ko": "Coréen",
+        "zh": "Chinois", "ru": "Russe", "ar": "Arabe", "hi": "Hindi",
+        "tr": "Turc",
+    },
+}
+
+
+def localize_lang_name(iso: str, ui_lang: str = "en") -> str:
+    if not iso:
+        return ""
+    names = LANG_NAMES.get(ui_lang) or LANG_NAMES["en"]
+    return names.get(iso.lower(), iso.upper())
+
+
+async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
+    """Use OpenAI Whisper via emergentintegrations to detect the vocal language.
+    Returns ISO 639-1 code (e.g. 'ja') or None if detection fails / instrumental.
+    """
+    if not EMERGENT_LLM_KEY:
+        return None
+    try:
+        stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
+        # Convert to a Whisper-supported extension if needed. Prefer wav for reliability.
+        target = audio_path
+        ext = Path(audio_path).suffix.lstrip(".").lower()
+        if ext not in ("mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"):
+            target = audio_path + ".wav"
+            import subprocess
+            subprocess.run(
+                [_ffmpeg_bin, "-y", "-i", audio_path, "-ac", "1", "-ar", "16000", target],
+                check=True, capture_output=True, timeout=30,
+            )
+        resp = await stt.transcribe(open(target, "rb"), model="whisper-1", response_format="verbose_json")
+        # LiteLLM returns a dict-like object with .language field
+        detected = None
+        if hasattr(resp, "language"):
+            detected = resp.language
+        elif isinstance(resp, dict):
+            detected = resp.get("language")
+        return normalize_lang_code(detected or "")
+    except Exception as e:
+        logger.warning(f"Whisper detection failed: {e}")
+        return None
 
 
 def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str = "en") -> str:
@@ -338,13 +441,25 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         raise HTTPException(status_code=400, detail="Audio too small")
 
     try:
-        metrics = analyze_audio_bytes(audio_bytes, req.filename)
+        metrics, wav_for_stt = analyze_audio_bytes(audio_bytes, req.filename)
     except Exception as e:
         logger.exception("Librosa analysis failed")
         raise HTTPException(status_code=400, detail=f"Audio analysis failed: {e}")
 
     source = "microphone" if "record" in req.filename.lower() else "upload"
     title = Path(req.filename).stem or "Untitled Track"
+
+    # Whisper vocal language detection (ISO 639-1 code, e.g. 'ja', 'en', 'fr')
+    detected_iso = None
+    try:
+        detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
+    except Exception as e:
+        logger.warning(f"Whisper wrapper failed: {e}")
+    finally:
+        try:
+            os.unlink(wav_for_stt)
+        except Exception:
+            pass
 
     try:
         ai = await call_llm(
@@ -355,8 +470,15 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
 
+    # Prefer Whisper detection (real audio) over GPT's guess (title-only)
+    if detected_iso:
+        vocal_cc = LANG_TO_COUNTRY.get(detected_iso, "").upper()
+        vocal_lang_name = localize_lang_name(detected_iso, req.language)
+    else:
+        vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
+        vocal_lang_name = ai.get("vocal_language", "")
+
     ai_origin = [c.upper() for c in (ai.get("origin_countries") or []) if isinstance(c, str) and len(c) == 2]
-    vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
     if vocal_cc and len(vocal_cc) == 2 and vocal_cc not in ai_origin:
         ai_origin.append(vocal_cc)
 
@@ -373,7 +495,7 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
         origin_countries=ai_origin,
-        vocal_language=ai.get("vocal_language", ""),
+        vocal_language=vocal_lang_name,
         vocal_language_country=vocal_cc,
         tempo_description=ai.get("tempo_description") or tempo_description(metrics["bpm"]),
         energy_description=ai.get("energy_description") or energy_description(metrics["energy"]),
