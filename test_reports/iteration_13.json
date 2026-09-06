@@ -1,0 +1,38 @@
+{
+  "summary": "Retest of the one-line artist-fallback fix flagged in iteration_12. VERIFIED: all 8 tests in tests/test_spotify_preview_pipeline.py now pass (was 7/8). The previously failing TestFetchSpotifyMetadata::test_scrape_returns_artist now passes — meta['artist'] correctly resolves to 'Nirvana' for the Smells Like Teen Spirit track via the new entity.artists[].name fallback (server.py:469-474). POST /api/analyze/spotify still returns bpm_source='librosa' when preview is available. Regression: /api/analyze/audio (7 tests) and /api/history + /api/analysis/{id} CRUD (4 tests) all green. Total 15/15 pass (100%). Retest complete, no new issues introduced.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "server.py:698", "issue": "@app.on_event('shutdown') is still deprecated (carried over from iteration_12, non-blocking)."},
+      {"endpoint": "tests/test_spotify_preview_pipeline.py:98,190", "issue": "@pytest.mark.timeout used without pytest-timeout plugin registered → PytestUnknownMarkWarning. Cosmetic."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_spotify_preview_pipeline.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "None required for this retest — bug fix confirmed.",
+    "(Optional carry-over) Migrate @app.on_event('shutdown') to FastAPI lifespan API."
+  ],
+  "critical_code_review_comments": [
+    "server.py:467-474 — Fallback order is correct: first check entity.subtitle (legacy schema), then join entity.artists[].name (current schema). Defensive with isinstance(a, dict) guard. Good.",
+    "The fix is a pure additive fallback — no behaviour change for tracks where subtitle is still populated. Backward-compatible."
+  ],
+  "updated_files": [],
+  "success_rate": {
+    "backend": "100% (8/8 review-request suite + 7/7 regression = 15/15)",
+    "frontend": "N/A (backend-only per request)"
+  },
+  "seed_data_creation": "Ephemeral: 1 Spotify analysis + 1 synthetic WAV analysis created and deleted within tests.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "The Yorkshire Boy / Spotify-preview pipeline fix chain is now complete end-to-end. entity.artists[] fallback for artist name is verified live against https://open.spotify.com/track/4CeeEOM32jQcH3eN9Q2dGj. If Spotify pulls audio previews for the Nirvana track in the future, TestSpotifyIntegration::test_spotify_with_preview_returns_librosa_bpm will need a track swap; today it passes.",
+  "rca_of_issue": "N/A — retest only. Fix from iteration_12 action item applied correctly at server.py:469-474 and verified by re-running the existing test suite."
+}

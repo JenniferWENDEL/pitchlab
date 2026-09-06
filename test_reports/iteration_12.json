@@ -1,0 +1,57 @@
+{
+  "summary": "Spotify preview-pipeline fix VERIFIED end-to-end for the Yorkshire Boy bug — but a partial regression was found in artist-name scraping. Wrote /app/backend/tests/test_spotify_preview_pipeline.py covering all 6 review items. RESULTS 7/8 pass. (1) [PASS] fetch_spotify_metadata correctly scrapes __NEXT_DATA__ and returns preview_url for Nirvana / Smells Like Teen Spirit. (2) [PASS] build_prompt has_audio_metrics=True branch contains 'If Energy is above 0.55 AND BPM is above 130' and 'If you don''t recognize the artist, prioritize the audio metrics over any guess', and injects Artist: \"...\" line. (3) [PASS] build_prompt has_audio_metrics=False branch contains 'Never assume French or German origin without strong evidence'. (4) [PASS] POST /api/analyze/spotify on the Nirvana track returned bpm_source='librosa', bpm≠120, duration≈29s, vocal_language_country='US', no 'chillwave' in the response — exactly the Yorkshire Boy hallucination pattern is no longer possible. (5) [PASS] Rejects non-Spotify URL with 400. (6) [PASS] Regression: /api/analyze/audio (WAV @ 128bpm), /api/history contains the new item, /api/analysis/{id} returns full doc without mongo _id. (7) [FAIL — REAL BUG] fetch_spotify_metadata does NOT populate meta['artist'] for Nirvana. Root cause: current Spotify embed __NEXT_DATA__ exposes artist at entity.artists[0].name (schema now has {type, name, uri, id, title, artists:[…], releaseDate, …, audioPreview}). server.py:468 only reads entity['subtitle'] which is None for this and many other tracks, so the 'Artist: \"...\"' line is silently dropped from the prompt. Impact: for the exact bug at hand (\"that yorkshire boy\") the whole point of the fix is passing artist context to GPT so it stops hallucinating French/German origin. When preview_url is present this still works (librosa+Whisper override GPT), but when there is NO preview_url (older/restricted tracks), the fallback loses BOTH the audio metrics AND the artist name, so GPT is back to guessing from title-only — the exact bug scenario the fix was meant to close.",
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "fetch_spotify_metadata (used by POST /api/analyze/spotify)",
+        "issue": "Artist name not extracted from Spotify embed. Current code reads entity['subtitle'] (server.py:468) which is None in the live Spotify schema. Real path is entity['artists'][0]['name'] (verified live: title='Smells Like Teen Spirit', subtitle=None, artists=[{'name':'Nirvana',...}]). Fix: after the subtitle check, add `if not meta['artist']: meta['artist'] = ', '.join(a.get('name','') for a in entity.get('artists', []) if a.get('name'))`. This is a HIGH-priority miss because the whole Yorkshire Boy fix depends on GPT receiving the artist name when preview_url is unavailable.",
+        "priority": "HIGH"
+      }
+    ],
+    "minor": [
+      {
+        "endpoint": "server.py:692",
+        "issue": "@app.on_event('shutdown') is deprecated in FastAPI. Migrate to lifespan handler."
+      },
+      {
+        "endpoint": "server.py:242",
+        "issue": "normalize_lang_code references LANG_TO_COUNTRY before it is defined at module-scope (line 261). Currently works because the function is called at request time, but the ordering is fragile and confusing — move LANG_TO_COUNTRY above normalize_lang_code."
+      }
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_spotify_preview_pipeline.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "Fix artist extraction in fetch_spotify_metadata (server.py ~line 468). Add fallback: `if not meta['artist']: meta['artist'] = ', '.join(a.get('name','') for a in entity.get('artists', []) if isinstance(a, dict) and a.get('name'))`. After fix, re-run pytest tests/test_spotify_preview_pipeline.py::TestFetchSpotifyMetadata::test_scrape_returns_artist to confirm.",
+    "(Optional) Migrate @app.on_event('shutdown') to FastAPI lifespan API.",
+    "(Optional) Reorder LANG_TO_COUNTRY definition above normalize_lang_code to remove the forward-reference smell."
+  ],
+  "critical_code_review_comments": [
+    "server.py:459-472 — embed __NEXT_DATA__ parser only reads title, subtitle, audioPreview.url. Missing entity.artists[] fallback is the direct cause of the artist bug. See action items.",
+    "server.py:348-361 — build_prompt CRITICAL ACCURACY RULES block is well-formed and includes all four required guardrails. Good defensive prompt engineering.",
+    "server.py:580-596 — preview download & analysis path correctly runs analyze_audio_bytes + detect_vocal_language_from_audio and gracefully falls back on failure. Cleanup of wav_for_stt is in a finally block. Good.",
+    "server.py:622-630 — Whisper detection is correctly given priority over GPT's vocal_language guess, and vocal_cc is appended to ai_origin. Matches review item (4).",
+    "server.py:697 — CORSMiddleware added AFTER app.include_router(); still works but the FastAPI-recommended order is middlewares first. Minor style nit."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_spotify_preview_pipeline.py (new)",
+    "/app/backend/tests/test_analyze_spotify.py (updated stale bpm_source=='ai_estimate' assertion to accept either 'librosa' or 'ai_estimate' since preview availability is dynamic)"
+  ],
+  "success_rate": {
+    "backend": "87.5% (7/8 in the dedicated review-request suite)",
+    "frontend": "N/A (backend-only run per request)"
+  },
+  "seed_data_creation": "Ephemeral: 1 spotify analysis + 1 synthetic WAV analysis. Both cleaned up via DELETE /api/analysis/{id}.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "One outstanding bug: fetch_spotify_metadata does not populate 'artist' when Spotify's __NEXT_DATA__ has entity.subtitle=None. Verified live on https://open.spotify.com/track/4CeeEOM32jQcH3eN9Q2dGj (Nirvana). After main agent applies the entity.artists[] fallback, rerun `pytest /app/backend/tests/test_spotify_preview_pipeline.py -v`. All other review items pass. Preview URLs are available for Nirvana track today; if Spotify pulls previews later, the librosa test will need a swap. To test the pure fallback path without a preview, delete meta['preview_url'] before the analyze call or use a track without preview.",
+  "rca_of_issue": "REVIEW-REQUEST RCA (Yorkshire Boy fix): the fix works for tracks that expose a preview_url — librosa gives real BPM/energy and Whisper gives real vocal language, so GPT's title-only hallucinations (France/Germany flags, chillwave genre) are overridden by measured data. Confirmed on Nirvana track: bpm_source='librosa', vocal_language_country='US', no chillwave. However, the fix's SECOND leg — passing the artist name to GPT for cases where preview_url is missing — is silently broken: the embed JSON schema no longer uses entity.subtitle (it uses entity.artists[]), so meta['artist'] is empty for many tracks and the 'Artist: \"...\"' line never reaches the prompt. For 'that yorkshire boy' specifically, if Spotify does not serve a preview, the outcome is still title-only guessing → the original hallucination can recur. Fix location: server.py fetch_spotify_metadata, add entity.artists[] fallback (one-liner). Reproduction: `python -c \"from server import fetch_spotify_metadata; print(fetch_spotify_metadata('https://open.spotify.com/track/4CeeEOM32jQcH3eN9Q2dGj'))\"` → artist='' expected today, should be 'Nirvana' after fix."
+}

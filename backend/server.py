@@ -328,7 +328,7 @@ async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
         return None
 
 
-def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str = "en") -> str:
+def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str = "en", artist: str = "") -> str:
     metrics_str = (
         f"Measured BPM: {meta.get('bpm')}\n"
         f"Estimated Key: {meta.get('key')}\n"
@@ -344,9 +344,26 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str 
         f"EXCEPTION: pitch_suno MUST stay in English (Suno/Udio parses English prompts best). "
         f"Country names in origin_countries: use their {lang_label} names."
     )
+    artist_line = f"Artist: \"{artist}\"\n" if artist else ""
+    accuracy_rule = (
+        "\nCRITICAL ACCURACY RULES:\n"
+        "- Base your analysis on the ACTUAL measured audio metrics above (BPM, key, energy).\n"
+        "- If Energy is above 0.55 AND BPM is above 130, tempo_description must reflect a fast/energetic feel.\n"
+        "- If Energy is below 0.30, only then use 'chill', 'low energy' style descriptors.\n"
+        "- Do NOT invent a genre based only on the title if it contradicts the measured metrics.\n"
+        "- If you don't recognize the artist, prioritize the audio metrics over any guess.\n"
+        "- origin_countries must match the actual genre origin, not a random country.\n"
+    ) if has_audio_metrics else (
+        "\nCRITICAL ACCURACY RULES:\n"
+        "- If you don't recognize the artist, say so implicitly by keeping origin_countries broad "
+        "(e.g. ['US','GB'] for anglo-pop) rather than inventing France/Germany.\n"
+        "- Never assume French or German origin without strong evidence in the title.\n"
+    )
     return (
         f"Track: \"{title}\"\n"
+        f"{artist_line}"
         f"{metrics_str}"
+        f"{accuracy_rule}"
         f"\n{lang_instr}\n"
         "\nReturn ONLY this JSON shape:\n"
         "{\n"
@@ -406,7 +423,9 @@ def extract_spotify_id(url: str) -> Optional[str]:
 
 
 def fetch_spotify_metadata(url: str) -> dict:
-    """Use Spotify oEmbed (no auth) to get title + thumbnail."""
+    """Use Spotify oEmbed (no auth) to get title + thumbnail. Also parse the embed HTML
+    to extract artist name and 30s preview_url when available."""
+    meta = {"title": "Spotify Track", "artist": "", "thumbnail": None, "preview_url": None}
     try:
         r = requests.get(
             "https://open.spotify.com/oembed",
@@ -415,13 +434,53 @@ def fetch_spotify_metadata(url: str) -> dict:
         )
         if r.status_code == 200:
             data = r.json()
-            return {
-                "title": data.get("title", "Unknown Track"),
-                "thumbnail": data.get("thumbnail_url"),
-            }
+            meta["title"] = data.get("title", "Unknown Track")
+            meta["thumbnail"] = data.get("thumbnail_url")
     except Exception as e:
         logger.warning(f"Spotify oEmbed failed: {e}")
-    return {"title": "Spotify Track", "thumbnail": None}
+
+    # Try to enrich with artist + preview by scraping the embed page.
+    track_id = extract_spotify_id(url)
+    if track_id:
+        try:
+            embed_url = f"https://open.spotify.com/embed/track/{track_id}"
+            r = requests.get(embed_url, timeout=10, headers={
+                "User-Agent": "Mozilla/5.0 (compatible; PitchLab/1.0)",
+            })
+            if r.status_code == 200:
+                html = r.text
+                # Locate the __NEXT_DATA__ script (contains title, subtitle, audioPreview.url)
+                m = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', html, re.DOTALL)
+                if m:
+                    try:
+                        nd = json.loads(m.group(1))
+                        entity = (
+                            nd.get("props", {})
+                              .get("pageProps", {})
+                              .get("state", {})
+                              .get("data", {})
+                              .get("entity", {})
+                        )
+                        if entity:
+                            if entity.get("title"):
+                                meta["title"] = entity["title"]
+                            if entity.get("subtitle"):
+                                meta["artist"] = entity["subtitle"]
+                            # Fallback: newer Spotify schema uses entity.artists[].name
+                            if not meta["artist"]:
+                                artists = entity.get("artists") or []
+                                names = [a.get("name", "") for a in artists if isinstance(a, dict) and a.get("name")]
+                                if names:
+                                    meta["artist"] = ", ".join(names)
+                            preview = entity.get("audioPreview") or {}
+                            if preview.get("url"):
+                                meta["preview_url"] = preview["url"]
+                    except Exception as inner:
+                        logger.warning(f"Embed JSON parse failed: {inner}")
+        except Exception as e:
+            logger.warning(f"Spotify embed scrape failed: {e}")
+
+    return meta
 
 
 # ---------------- Routes ----------------
@@ -517,41 +576,82 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
 
     meta = fetch_spotify_metadata(req.url)
     title = meta["title"]
+    artist = meta.get("artist", "")
+
+    # If a 30s preview MP3 is available, run the FULL audio pipeline for real accuracy.
+    metrics = None
+    wav_for_stt = None
+    detected_iso = None
+    preview_url = meta.get("preview_url")
+    if preview_url:
+        try:
+            pr = requests.get(preview_url, timeout=15)
+            if pr.status_code == 200 and len(pr.content) > 5000:
+                metrics, wav_for_stt = analyze_audio_bytes(pr.content, "spotify_preview.mp3")
+                try:
+                    detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
+                except Exception as e:
+                    logger.warning(f"Whisper on preview failed: {e}")
+        except Exception as e:
+            logger.warning(f"Preview download/analysis failed: {e}")
+        finally:
+            if wav_for_stt:
+                try:
+                    os.unlink(wav_for_stt)
+                except Exception:
+                    pass
+
+    has_metrics = metrics is not None
+    prompt = build_prompt(metrics or {}, title, has_metrics, language=req.language, artist=artist)
 
     try:
-        ai = await call_llm(
-            build_prompt({}, title, False, language=req.language),
-            session_id=f"spotify-{uuid.uuid4()}",
-        )
+        ai = await call_llm(prompt, session_id=f"spotify-{uuid.uuid4()}")
     except Exception as e:
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
 
-    ai_bpm = float(ai.get("ai_bpm_estimate") or 120)
-    ai_key = ai.get("ai_key_estimate") or "C Major"
+    if has_metrics:
+        bpm_val = metrics["bpm"]
+        key_val = metrics["key"]
+        energy_val = metrics["energy"]
+        duration_val = metrics["duration"]
+        bpm_source = "librosa"
+    else:
+        bpm_val = float(ai.get("ai_bpm_estimate") or 120)
+        key_val = ai.get("ai_key_estimate") or "C Major"
+        energy_val = 0.6
+        duration_val = 0.0
+        bpm_source = "ai_estimate"
 
     ai_origin = [c.upper() for c in (ai.get("origin_countries") or []) if isinstance(c, str) and len(c) == 2]
-    vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
+
+    if detected_iso:
+        vocal_cc = LANG_TO_COUNTRY.get(detected_iso, "").upper()
+        vocal_lang_name = localize_lang_name(detected_iso, req.language)
+    else:
+        vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
+        vocal_lang_name = ai.get("vocal_language", "")
+
     if vocal_cc and len(vocal_cc) == 2 and vocal_cc not in ai_origin:
         ai_origin.append(vocal_cc)
 
     result = AnalysisResult(
         title=title,
         source="spotify",
-        bpm=ai_bpm,
-        bpm_source="ai_estimate",
-        key=ai_key,
-        energy=0.6,
-        duration_seconds=0.0,
+        bpm=bpm_val,
+        bpm_source=bpm_source,
+        key=key_val,
+        energy=energy_val,
+        duration_seconds=duration_val,
         genre=ai.get("genre", "Unknown"),
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
         origin_countries=ai_origin,
-        vocal_language=ai.get("vocal_language", ""),
+        vocal_language=vocal_lang_name,
         vocal_language_country=vocal_cc,
-        tempo_description=ai.get("tempo_description") or tempo_description(ai_bpm),
-        energy_description=ai.get("energy_description") or energy_description(0.6),
+        tempo_description=ai.get("tempo_description") or tempo_description(bpm_val),
+        energy_description=ai.get("energy_description") or energy_description(energy_val),
         language=req.language,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),

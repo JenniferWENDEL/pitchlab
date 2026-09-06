@@ -30,7 +30,9 @@ def test_spotify_full_analysis(base_url):
 
     assert isinstance(data.get("id"), str)
     assert data.get("source") == "spotify"
-    assert data.get("bpm_source") == "ai_estimate"
+    # After the preview-pipeline fix, bpm_source is 'librosa' when a preview MP3 is
+    # available, and falls back to 'ai_estimate' when it is not.
+    assert data.get("bpm_source") in ("librosa", "ai_estimate")
     assert isinstance(data.get("bpm"), (int, float)) and data["bpm"] > 0
     assert isinstance(data.get("key"), str) and data["key"]
     # cover_image should come from oEmbed
@@ -54,7 +56,7 @@ def test_spotify_full_analysis(base_url):
     aid = data["id"]
     g = requests.get(f"{base_url}/api/analysis/{aid}", timeout=30)
     assert g.status_code == 200
-    assert g.json()["bpm_source"] == "ai_estimate"
+    assert g.json()["bpm_source"] in ("librosa", "ai_estimate")
 
     # Cleanup
     requests.delete(f"{base_url}/api/analysis/{aid}", timeout=30)
