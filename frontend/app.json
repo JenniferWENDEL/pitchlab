@@ -13,7 +13,7 @@
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro"
       },
-      "bundleIdentifier": "com.emergent.genrefinder.nchixc"
+      "bundleIdentifier": "com.jenniferwendel.pitchlab"
     },
     "android": {
       "adaptiveIcon": {
@@ -25,7 +25,7 @@
         "RECORD_AUDIO",
         "READ_EXTERNAL_STORAGE"
       ],
-      "package": "com.emergent.genrefinder.nchixc"
+      "package": "com.jenniferwendel.pitchlab"
     },
     "web": {
       "bundler": "metro",
