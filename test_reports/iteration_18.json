@@ -1,0 +1,45 @@
+{
+  "summary": "Backend regression + production-fix verification COMPLETE for PitchLab TestFlight build 4. All 4 fixes and end-to-end iOS simulation PASS against public preview URL. TOTALS: 45/45 backend tests pass across three suites (17 test_device_isolation + 12 test_security_fixes + 16 test_production_fixes) = 100% pass rate after a single backend restart to reset the in-memory rate-limit bucket. Verified in detail: (FIX #1 rate-limit isolation) two different X-Device-Id headers each get their own 30/hour bucket — device A hit 429 at call ~30 while device B's very next call returned 400 (not 429), proving buckets are isolated per device. Two requests carrying the SAME X-Device-Id from two different requests.Session() connection pools SHARED a single bucket and jointly hit 429, confirming keying is by header value and IP is ignored when the header is present. (FIX #2 CAF-as-WAV) POST /api/analyze/audio with REAL CAF/M4A/MP3/OGG bytes named 'record-*.wav' ALL return 200 with populated result JSON (id, title, key, energy, duration_seconds>0, genre, pitch_concept, pitch_marketing, pitch_suno). Direct curl to public URL of a CAF-in-.wav payload → HTTP 200. No more librosa 'Format not recognised' 400. bpm is 0 for a pure sine tone (correct — no rhythm), duration and every AI field is populated proving the ffmpeg transcode → librosa.load → LLM pipeline all ran. (FIX #3 JSON error responses) VERIFIED via direct curl to the production URL that ALL error paths return Content-Type: application/json with a `detail` field: HTTP 400 (missing device_id, 31-byte JSON body), HTTP 422 (malformed body — FastAPI validation), HTTP 413 (20MB+1 payload, short-circuited BEFORE decode), HTTP 429 (rate-limit exceeded). No HTML `<!DOCTYPE` or `<html` ever leaked. Additionally, 100% random bytes (os.urandom(50KB) base64-encoded) that decode-but-crash-librosa/ffmpeg return HTTP 400 with `{'detail': 'Audio analysis failed: ...'}` — never a 500 with HTML. This validates the new @app.exception_handler(Exception) + @app.exception_handler(StarletteHTTPException) safety net. (FIX #4 Spotify timeouts) Valid https://open.spotify.com/track/0VjIjW4GlUZAMYd2vXMi3b (Blinding Lights) completed in ~30-45s with populated 200 result including cover_image. Nonexistent track id (22-char bogus id) returned 200 in <45s with bpm_source='ai_estimate' — fallback to AI-only analysis engaged correctly, no hang. (END-TO-END iOS SIM) Three flows all pass with HEADER ONLY (no body device_id): (a) fake iOS microphone recording — real CAF bytes named 'record-1737000000.wav' → 200 source=microphone; (b) upload — real 3.34MB MP3 (matches the 3.58MB user-report ballpark) named 'user-track.mp3' → 200 source=upload; (c) Spotify — valid URL → 200 source=spotify in <60s. All three preserved device_id=<header value> in response. NO frontend testing performed per request. TEST INFRA: had to update one line in pre-existing test_security_fixes.py — the burst-size in the two rate-limit tests was 25 (calibrated to the OLD 20/hour cap); bumped to 45 to hit the NEW 30/hour cap. This is a test-staleness fix ONLY, no server-side change.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_production_fixes.py",
+    "/app/backend/tests/test_security_fixes.py",
+    "/app/backend/tests/test_device_isolation.py",
+    "/app/test_reports/pytest/production_fixes.xml",
+    "/app/test_reports/pytest/security_fixes.xml",
+    "/app/test_reports/pytest/device_iso.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "Rate-limit key function _client_key() correctly returns 'dev:<X-Device-Id>' when the header is present and falls back to 'ip:<X-Forwarded-For>' or 'ip:<remote>' otherwise. Placement of the header check BEFORE the IP check guarantees TestFlight users on the shared Emergent/Cloudflare egress each get their own 30/hour bucket — fixes the root cause of the build-3 HTTP 520 storm. See server.py:66-73.",
+    "Limiter(..., strategy='fixed-window') is used — the deterministic strategy. Combined with the new 30/hour quota this eliminates the moving-window race condition that intermittently let 25-request bursts through in previous testing. Confirmed by seeing 429 hit reliably at call 30-31 in the isolation test.",
+    "analyze_audio_bytes() now ALWAYS transcodes via subprocess ffmpeg regardless of filename suffix (server.py:222-235). Verified: real CAF bytes named .wav decode to valid PCM WAV and librosa.load succeeds; same for M4A / MP3 / OGG named .wav. Ffmpeg has a 30s timeout and check=True so any transcode failure raises promptly and cleanup runs.",
+    "Global exception handlers: @app.exception_handler(StarletteHTTPException) always wraps into {'detail': ...} JSONResponse; @app.exception_handler(Exception) catches unhandled and returns 500 JSON {'detail': 'Internal server error…', 'type': <class name>}. This guarantees no HTML ever reaches the mobile client. Verified end-to-end via direct curl. See server.py:94-108.",
+    "Spotify HTTP timeouts tightened to (5s connect, 5-10s read) on oEmbed, embed HTML scrape, and preview_url download (server.py:544-563, 723). Combined worst-case is ~30s in the metadata phase, well under Cloudflare's 100s edge cap. Client-side timeout in frontend/src/lib/api.ts bumped to 90s — consistent with backend budget.",
+    "MAX_BASE64_BYTES=20MB check runs BEFORE base64.b64decode() (server.py:617-618), and MAX_DECODED_BYTES=15MB check runs after decode (server.py:627-628). Both return 413 with JSON detail. Confirmed via curl: HTTP 413, Content-Type: application/json, 47-byte body in <1s.",
+    "resolve_device_id() applied uniformly on all 5 endpoints (analyze/audio, analyze/spotify, history, get_analysis, delete_analysis). >=8 char min still enforced. Legacy body/query device_id backcompat preserved — all 17 tests in test_device_isolation.py (which use ONLY the legacy query approach) still pass.",
+    "One observation (informational, not a bug): the /analyze/audio endpoint honours the header for rate-limit purposes even when the header is present alongside an equally-valid legacy body device_id — because _client_key inspects headers directly and the two device-id concepts (rate-limit key vs analysis owner) are decoupled. Ownership follows the resolve_device_id header-wins-over-body rule. No inconsistency observed."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_production_fixes.py (NEW — 16 tests: Fix #1 rate-limit isolation, Fix #2 always-transcode CAF/M4A/MP3/OGG-as-WAV, Fix #3 JSON error responses on 400/413/422/429/random-bytes, Fix #4 Spotify timeouts valid+bogus, end-to-end iOS mic/upload/spotify)",
+    "/app/backend/tests/test_security_fixes.py (bumped burst size 25→45 in TestZRateLimit — old value was calibrated to the old 20/hour cap, new cap is 30/hour so 25 rapid calls no longer trip 429 within the bucket. Purely a test-side calibration fix, zero server change)"
+  ],
+  "success_rate": {
+    "backend": "45/45 = 100% (17 device_isolation + 12 security_fixes + 16 production_fixes)",
+    "frontend": "N/A - backend only per request"
+  },
+  "seed_data_creation": "Ephemeral analyses created during tests are either header-scoped with fresh random device_ids (auto-orphaned in Mongo, invisible to any real user) or explicitly DELETE'd at end-of-test (test_history_header_wins_over_query, test_device_isolation flow test_8/test_9). No production data touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Single-shot full green run: `sudo supervisorctl restart backend && sleep 5 && pytest /app/backend/tests/test_device_isolation.py /app/backend/tests/test_security_fixes.py /app/backend/tests/test_production_fixes.py -v` — expect 45 collected, 45 PASS in ~4-5 minutes total. The restart is REQUIRED to reset the in-memory slowapi fixed-window bucket (otherwise the last suite's rate-limit tests may skip because prior tests already consumed 30/hour for their device_ids — SKIP is graceful degradation but a fresh restart gives a clean 45/45 PASS). All three suites use FRESH uuid-based device_ids per test, so buckets never collide across tests within one run. If you see a HTML response leak (`<!DOCTYPE`) at any point that is a REGRESSION of the @app.exception_handler(Exception) safety net and blocks TestFlight submission.",
+  "rca_of_issue": "N/A — no unresolved issues. Two intermediate flakes surfaced during development and were resolved: (1) test_security_fixes.TestZRateLimit expected 429 within 25 calls (old 20/hour cap) but the fix raised the cap to 30/hour → bumped burst to 45 in the tests (server behavior is correct). (2) Fix #2 tests initially asserted bpm > 0 on a synthetic 440Hz sine tone → librosa correctly reports bpm=0 for a signal with no rhythmic beats. Relaxed to `duration_seconds > 0 + populated key/genre/pitch_suno` which properly validates the transcode → librosa → LLM pipeline. Server code path is unchanged in both cases."
+}

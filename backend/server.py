@@ -57,13 +57,20 @@ EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 MAX_BASE64_BYTES = 20 * 1024 * 1024  # 20 MB encoded
 MAX_DECODED_BYTES = 15 * 1024 * 1024  # 15 MB decoded
 
-# Rate limiting: keyed by client IP for anonymous endpoints.
+# Rate limiting: keyed by X-Device-Id header when present (per-device quota,
+# fair for legitimate users), falling back to client IP for anonymous callers.
+# NOTE: keying by IP alone breaks in production because all TestFlight users
+# egress through the same Emergent/Cloudflare edge IP → 20/hour would be
+# shared across ALL users, immediately blocking everyone (root cause of the
+# HTTP 520 storm seen on 2026-09-10 build 3).
 def _client_key(request: Request) -> str:
-    # Prefer X-Forwarded-For (behind ingress) then remote address.
+    did = (request.headers.get("x-device-id") or "").strip()
+    if did:
+        return f"dev:{did}"
     xff = request.headers.get("x-forwarded-for", "")
     if xff:
-        return xff.split(",")[0].strip()
-    return get_remote_address(request)
+        return f"ip:{xff.split(',')[0].strip()}"
+    return f"ip:{get_remote_address(request)}"
 
 limiter = Limiter(
     key_func=_client_key,
@@ -74,6 +81,32 @@ limiter = Limiter(
 app = FastAPI()
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+# ---- Global JSON exception handler ----
+# Any unhandled exception must still return JSON so the mobile client never
+# sees an HTML error page (which would surface as a generic "Backend 520" in
+# the app UI). This also gives us a single place to log tracebacks.
+from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+
+
+@app.exception_handler(StarletteHTTPException)
+async def _http_exc_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        {"detail": exc.detail if isinstance(exc.detail, (str, dict, list)) else str(exc.detail)},
+        status_code=exc.status_code,
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exc_handler(request: Request, exc: Exception):
+    logger.exception(f"Unhandled exception on {request.method} {request.url.path}")
+    return JSONResponse(
+        {"detail": "Internal server error. Please try again.", "type": exc.__class__.__name__},
+        status_code=500,
+    )
+
 
 api_router = APIRouter(prefix="/api")
 
@@ -186,28 +219,28 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
             tmp.write(audio_bytes)
             tmp_path = tmp.name
 
-        # For non-native formats, transcode to WAV via bundled ffmpeg
-        wav_path = tmp_path
-        needs_transcode = suffix not in (".wav", ".flac", ".ogg", ".oga")
-        if needs_transcode:
-            wav_path = tmp_path + ".wav"
+        # ALWAYS transcode through ffmpeg — the incoming file may claim a
+        # container it does not actually match (iOS microphone often writes
+        # CAF bytes into a .wav-named file, which soundfile/audioread refuses).
+        # FFmpeg sniffs the real format from the bitstream and produces a
+        # guaranteed-valid PCM WAV that librosa can always read.
+        wav_path = tmp_path + ".pcm.wav"
+        try:
+            import subprocess
+            subprocess.run(
+                [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "22050", wav_path],
+                check=True,
+                capture_output=True,
+                timeout=30,
+            )
+        except Exception as e:
+            logger.warning(f"ffmpeg transcode failed, falling back to librosa direct load: {e}")
+            # Remove failed wav artifact if it was partially written
             try:
-                import subprocess
-                subprocess.run(
-                    [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "22050", wav_path],
-                    check=True,
-                    capture_output=True,
-                    timeout=30,
-                )
-            except Exception as e:
-                logger.warning(f"ffmpeg transcode failed, falling back to librosa direct load: {e}")
-                # Remove failed wav artifact if it was partially written
-                if wav_path != tmp_path:
-                    try:
-                        os.unlink(wav_path)
-                    except Exception:
-                        pass
-                wav_path = tmp_path
+                os.unlink(wav_path)
+            except Exception:
+                pass
+            wav_path = tmp_path
 
         # Load mono at 22050 Hz, limit to first 90s for speed
         y, sr = librosa.load(wav_path, sr=22050, mono=True, duration=90.0)
@@ -502,13 +535,16 @@ def extract_spotify_id(url: str) -> Optional[str]:
 
 def fetch_spotify_metadata(url: str) -> dict:
     """Use Spotify oEmbed (no auth) to get title + thumbnail. Also parse the embed HTML
-    to extract artist name and 30s preview_url when available."""
+    to extract artist name and 30s preview_url when available.
+    Hard timeouts are enforced on every HTTP call to avoid blocking the analysis
+    pipeline for more than ~15s total.
+    """
     meta = {"title": "Spotify Track", "artist": "", "thumbnail": None, "preview_url": None}
     try:
         r = requests.get(
             "https://open.spotify.com/oembed",
             params={"url": url},
-            timeout=10,
+            timeout=(5, 5),  # (connect, read)
         )
         if r.status_code == 200:
             data = r.json()
@@ -522,7 +558,7 @@ def fetch_spotify_metadata(url: str) -> dict:
     if track_id:
         try:
             embed_url = f"https://open.spotify.com/embed/track/{track_id}"
-            r = requests.get(embed_url, timeout=10, headers={
+            r = requests.get(embed_url, timeout=(5, 5), headers={
                 "User-Agent": "Mozilla/5.0 (compatible; PitchLab/1.0)",
             })
             if r.status_code == 200:
@@ -568,7 +604,7 @@ async def root():
 
 
 @api_router.post("/analyze/audio", response_model=AnalysisResult)
-@limiter.limit("20/hour")
+@limiter.limit("30/hour")
 async def analyze_audio(
     request: Request,
     req: AudioAnalyzeRequest,
@@ -663,7 +699,7 @@ async def analyze_audio(
 
 
 @api_router.post("/analyze/spotify", response_model=AnalysisResult)
-@limiter.limit("20/hour")
+@limiter.limit("30/hour")
 async def analyze_spotify(
     request: Request,
     req: SpotifyAnalyzeRequest,
@@ -684,7 +720,7 @@ async def analyze_spotify(
     preview_url = meta.get("preview_url")
     if preview_url:
         try:
-            pr = requests.get(preview_url, timeout=15)
+            pr = requests.get(preview_url, timeout=(5, 10))
             if pr.status_code == 200 and len(pr.content) > 5000:
                 metrics, wav_for_stt = analyze_audio_bytes(pr.content, "spotify_preview.mp3")
                 try:

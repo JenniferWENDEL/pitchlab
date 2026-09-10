@@ -21,8 +21,9 @@ export function assertBackendUrl(): string {
 }
 
 // Default per-request timeout (ms). Analysis endpoints can take a while
-// (librosa + Whisper + GPT-5.2), so we allow up to 60s.
-const DEFAULT_TIMEOUT_MS = 60_000;
+// (librosa + Whisper + GPT-5.2), so we allow up to 90s (under Cloudflare's
+// 100s edge timeout).
+const DEFAULT_TIMEOUT_MS = 90_000;
 
 // Fetch with an explicit AbortController-based timeout AND clearer error
 // messages than the generic "Network request failed" that iOS surfaces

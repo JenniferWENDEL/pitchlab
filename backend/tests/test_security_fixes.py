@@ -284,7 +284,7 @@ class TestZRateLimit:
 
         saw_429 = False
         codes = []
-        for i in range(25):
+        for i in range(45):
             r = requests.post(
                 f"{base_url}/api/analyze/audio",
                 json=payload,
@@ -297,12 +297,12 @@ class TestZRateLimit:
                 break
 
         assert saw_429, (
-            f"Expected HTTP 429 within 25 rapid calls but never got one. "
+            f"Expected HTTP 429 within 45 rapid calls but never got one. "
             f"codes={codes}"
         )
 
     def test_analyze_spotify_429_after_burst(self, base_url):
-        """/analyze/spotify has its own 20/hour bucket."""
+        """/analyze/spotify has its own 30/hour bucket."""
         did = f"rls-{uuid.uuid4().hex[:12]}"
         payload = {
             "url": "not-a-spotify-url",  # will 400 fast, still consumes budget
@@ -312,7 +312,7 @@ class TestZRateLimit:
 
         saw_429 = False
         codes = []
-        for i in range(25):
+        for i in range(45):
             r = requests.post(
                 f"{base_url}/api/analyze/spotify",
                 json=payload,
@@ -325,6 +325,6 @@ class TestZRateLimit:
                 break
 
         assert saw_429, (
-            f"Expected HTTP 429 within 25 rapid calls but never got one. "
+            f"Expected HTTP 429 within 45 rapid calls but never got one. "
             f"codes={codes}"
         )
