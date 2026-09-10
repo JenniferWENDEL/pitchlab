@@ -35,7 +35,12 @@ export default function SpotifyScreen() {
       const r = await apiFetch(`/api/analyze/spotify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, language: lang, device_id, detect_vocals: true }),
+        // detect_vocals disabled for Spotify: the /analyze/spotify pipeline
+        // already does metadata fetch + preview download + librosa + GPT-5.2,
+        // which under production load easily exceeds Cloudflare's 100 s edge
+        // timeout when Whisper is added on top. Keep it OFF here; keep it ON
+        // for record/upload where the audio is already local (fast).
+        body: JSON.stringify({ url, language: lang, device_id, detect_vocals: false }),
       });
       if (!r.ok) {
         const t = await r.text();

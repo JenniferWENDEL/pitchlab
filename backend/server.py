@@ -739,30 +739,58 @@ async def analyze_spotify(
     title = meta["title"]
     artist = meta.get("artist", "")
 
-    # If a 30s preview MP3 is available, run the FULL audio pipeline for real accuracy.
+    # If a 30s preview MP3 is available, run the FULL audio pipeline for real
+    # accuracy. Guard the whole preview phase with a 35-second budget so we
+    # never exceed Cloudflare's 100 s edge timeout even if librosa or the
+    # network is slow: if the budget is blown we fall through to AI-only.
     metrics = None
     wav_for_stt = None
     detected_iso = None
     preview_url = meta.get("preview_url")
     if preview_url:
+        import asyncio as _asyncio
+
+        def _do_preview():
+            local_wav = None
+            try:
+                pr = requests.get(preview_url, timeout=(5, 10))
+                if pr.status_code != 200 or len(pr.content) <= 5000:
+                    return None, None
+                m, wp = analyze_audio_bytes(pr.content, "spotify_preview.mp3")
+                return m, wp
+            except Exception as e:
+                logger.warning(f"Preview download/analysis failed: {e}")
+                return None, local_wav
+
         try:
-            pr = requests.get(preview_url, timeout=(5, 10))
-            if pr.status_code == 200 and len(pr.content) > 5000:
-                metrics, wav_for_stt = analyze_audio_bytes(pr.content, "spotify_preview.mp3")
-                if req.detect_vocals:
-                    try:
-                        detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
-                    except Exception as e:
-                        logger.warning(f"Whisper on preview failed: {e}")
+            metrics, wav_for_stt = await _asyncio.wait_for(
+                _asyncio.to_thread(_do_preview),
+                timeout=35.0,
+            )
+        except _asyncio.TimeoutError:
+            logger.warning("Spotify preview processing exceeded 35s budget — falling back to AI-only")
+            metrics, wav_for_stt = None, None
         except Exception as e:
-            logger.warning(f"Preview download/analysis failed: {e}")
-        finally:
-            if wav_for_stt:
-                try:
-                    os.unlink(wav_for_stt)
-                except Exception:
-                    pass
-            gc.collect()
+            logger.warning(f"Preview pipeline error: {e}")
+            metrics, wav_for_stt = None, None
+
+        if req.detect_vocals and wav_for_stt:
+            try:
+                detected_iso = await _asyncio.wait_for(
+                    detect_vocal_language_from_audio(wav_for_stt),
+                    timeout=20.0,
+                )
+            except _asyncio.TimeoutError:
+                logger.warning("Whisper on Spotify preview exceeded 20s budget — skipping vocal detection")
+            except Exception as e:
+                logger.warning(f"Whisper on preview failed: {e}")
+
+        if wav_for_stt:
+            try:
+                os.unlink(wav_for_stt)
+            except Exception:
+                pass
+        gc.collect()
 
     has_metrics = metrics is not None
     prompt = build_prompt(metrics or {}, title, has_metrics, language=req.language, artist=artist)

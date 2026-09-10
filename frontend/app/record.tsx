@@ -34,10 +34,35 @@ import { apiFetch } from "../src/lib/api";
 
 const AUTO_STOP_SEC = 20;
 
+// PROD ingress caps request body around ~1-2 MB. HIGH_QUALITY (AAC 128 kbps
+// stereo 44.1 kHz) yields ~640 KB for 20 s, then base64-encodes to ~850 KB
+// which is right at the limit. We use a lightweight custom preset: AAC 64 kbps
+// mono 22.05 kHz → ~160 KB raw / ~215 KB base64 for a full 20 s clip.
+// Quality is more than enough for BPM, key, and genre analysis.
+const RECORDING_OPTS = {
+  ...RecordingPresets.HIGH_QUALITY,
+  extension: ".m4a" as const,
+  sampleRate: 22050,
+  numberOfChannels: 1,
+  bitRate: 64000,
+  android: {
+    outputFormat: "mpeg4" as const,
+    audioEncoder: "aac" as const,
+  },
+  ios: {
+    outputFormat: "mpeg4aac" as const,
+    audioQuality: 32,
+    bitRate: 64000,
+    linearPCMBitDepth: 16,
+    linearPCMIsBigEndian: false,
+    linearPCMIsFloat: false,
+  },
+};
+
 export default function Record() {
   const router = useRouter();
   const { t, lang } = useT();
-  const audioRecorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const audioRecorder = useAudioRecorder(RECORDING_OPTS as any);
   const recorderState = useAudioRecorderState(audioRecorder);
 
   const [elapsed, setElapsed] = useState(0);
