@@ -3,6 +3,7 @@ from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
+import gc
 import logging
 import json
 import base64
@@ -136,12 +137,17 @@ class AudioAnalyzeRequest(BaseModel):
     audio_base64: str
     language: str = "en"
     device_id: str = ""
+    # Whisper vocal-language transcription is HEAVY (extra ffmpeg pass + a
+    # network call to whisper-1). It's now off by default; clients that need
+    # accurate flag/language detection can opt in by setting this to True.
+    detect_vocals: bool = False
 
 
 class SpotifyAnalyzeRequest(BaseModel):
     url: str
     language: str = "en"
     device_id: str = ""
+    detect_vocals: bool = False
 
 
 class AnalysisResult(BaseModel):
@@ -182,8 +188,14 @@ KEY_NAMES = [
 
 
 def estimate_key(y: np.ndarray, sr: int) -> str:
-    """Estimate musical key using chroma + Krumhansl-Schmuckler profiles."""
-    chroma = librosa.feature.chroma_cqt(y=y, sr=sr)
+    """Estimate musical key using chroma_stft + Krumhansl-Schmuckler profiles.
+
+    Uses chroma_stft (short-time FFT) instead of chroma_cqt (constant-Q transform)
+    because CQT allocates several times more memory for its filter bank on lower
+    sample rates — a serious concern in a container with tight RAM limits.
+    Accuracy loss is negligible for the 12-bin summary we consume.
+    """
+    chroma = librosa.feature.chroma_stft(y=y, sr=sr, n_fft=2048, hop_length=512)
     chroma_mean = np.mean(chroma, axis=1)
 
     major_profile = np.array(
@@ -202,6 +214,8 @@ def estimate_key(y: np.ndarray, sr: int) -> str:
         scores.append(np.corrcoef(rolled, minor_profile)[0, 1])
 
     best = int(np.argmax(scores))
+    # Free the biggest arrays before returning — helps the caller start GC sooner.
+    del chroma, chroma_mean, scores
     return KEY_NAMES[best]
 
 
@@ -227,8 +241,11 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
         wav_path = tmp_path + ".pcm.wav"
         try:
             import subprocess
+            # Downsample to 16 kHz mono directly — matches librosa target rate,
+            # avoids resampling in Python and roughly halves the memory of the
+            # decoded numpy array vs the previous 22.05 kHz path.
             subprocess.run(
-                [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "22050", wav_path],
+                [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "16000", wav_path],
                 check=True,
                 capture_output=True,
                 timeout=30,
@@ -242,8 +259,10 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
                 pass
             wav_path = tmp_path
 
-        # Load mono at 22050 Hz, limit to first 90s for speed
-        y, sr = librosa.load(wav_path, sr=22050, mono=True, duration=90.0)
+        # Load mono at 16 kHz, limit to first 25s. This keeps the numpy array
+        # under ~1.6 MB (was ~8 MB at 22 kHz × 90 s) and makes every downstream
+        # feature (rms, beat_track, chroma_stft) proportionally cheaper.
+        y, sr = librosa.load(wav_path, sr=16000, mono=True, duration=25.0)
         if y.size == 0:
             raise ValueError("Empty audio")
 
@@ -264,6 +283,10 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
             "energy": round(energy, 3),
             "duration": round(duration, 2),
         }
+        # Explicitly drop the large numpy arrays before returning; the wav file
+        # is still on disk for optional Whisper transcription.
+        del y, rms, tempo_arr
+        gc.collect()
         success = True
         # On success: delete the original if we transcoded (keep wav for Whisper),
         # otherwise return the single path we have.
@@ -636,17 +659,20 @@ async def analyze_audio(
     source = "microphone" if "record" in req.filename.lower() else "upload"
     title = Path(req.filename).stem or "Untitled Track"
 
-    # Whisper vocal language detection (ISO 639-1 code, e.g. 'ja', 'en', 'fr')
+    # Whisper vocal language detection (ISO 639-1 code, e.g. 'ja', 'en', 'fr').
+    # OPT-IN: skipped by default to keep memory + latency low. Client sets
+    # detect_vocals=true when it wants the vocal-language flag/country.
     detected_iso = None
-    try:
-        detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
-    except Exception as e:
-        logger.warning(f"Whisper wrapper failed: {e}")
-    finally:
+    if req.detect_vocals:
         try:
-            os.unlink(wav_for_stt)
-        except Exception:
-            pass
+            detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
+        except Exception as e:
+            logger.warning(f"Whisper wrapper failed: {e}")
+    try:
+        os.unlink(wav_for_stt)
+    except Exception:
+        pass
+    gc.collect()
 
     try:
         ai = await call_llm(
@@ -723,10 +749,11 @@ async def analyze_spotify(
             pr = requests.get(preview_url, timeout=(5, 10))
             if pr.status_code == 200 and len(pr.content) > 5000:
                 metrics, wav_for_stt = analyze_audio_bytes(pr.content, "spotify_preview.mp3")
-                try:
-                    detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
-                except Exception as e:
-                    logger.warning(f"Whisper on preview failed: {e}")
+                if req.detect_vocals:
+                    try:
+                        detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
+                    except Exception as e:
+                        logger.warning(f"Whisper on preview failed: {e}")
         except Exception as e:
             logger.warning(f"Preview download/analysis failed: {e}")
         finally:
@@ -735,6 +762,7 @@ async def analyze_spotify(
                     os.unlink(wav_for_stt)
                 except Exception:
                     pass
+            gc.collect()
 
     has_metrics = metrics is not None
     prompt = build_prompt(metrics or {}, title, has_metrics, language=req.language, artist=artist)
