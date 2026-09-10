@@ -35,7 +35,7 @@ export default function SpotifyScreen() {
       const r = await apiFetch(`/api/analyze/spotify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, language: lang, device_id }),
+        body: JSON.stringify({ url, language: lang, device_id, detect_vocals: true }),
       });
       if (!r.ok) {
         const t = await r.text();

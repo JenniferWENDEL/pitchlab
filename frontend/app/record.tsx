@@ -168,7 +168,7 @@ export default function Record() {
       const r = await apiFetch(`/api/analyze/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename, audio_base64: base64, language: lang, device_id }),
+        body: JSON.stringify({ filename, audio_base64: base64, language: lang, device_id, detect_vocals: true }),
       });
       if (!r.ok) {
         const txt = await r.text();
