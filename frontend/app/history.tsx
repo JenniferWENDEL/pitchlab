@@ -14,6 +14,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import { useT } from "../src/i18n";
 import { getDeviceId } from "../src/lib/device";
+import { apiFetch } from "../src/lib/api";
 
 type Item = {
   id: string;
@@ -38,7 +39,7 @@ export default function History() {
     try {
       setRefreshing(true);
       const device_id = await getDeviceId();
-      const r = await fetch(`${BACKEND_URL}/api/history?device_id=${encodeURIComponent(device_id)}`);
+      const r = await apiFetch(`/api/history?device_id=${encodeURIComponent(device_id)}`);
       if (r.ok) setItems(await r.json());
     } catch {}
     setRefreshing(false);

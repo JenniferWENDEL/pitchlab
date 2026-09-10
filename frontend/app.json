@@ -2,7 +2,7 @@
   "expo": {
     "name": "PitchLab",
     "slug": "pitchlab",
-    "version": "1.0.0",
+    "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "pitchlab",
@@ -10,8 +10,10 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
+      "buildNumber": "3",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro"
+        "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "bundleIdentifier": "com.jenniferwendel.pitchlab"
     },

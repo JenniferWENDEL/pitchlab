@@ -1,4 +1,4 @@
-from fastapi import FastAPI, APIRouter, HTTPException
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Header
 from dotenv import load_dotenv
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
@@ -18,6 +18,11 @@ import librosa
 import requests
 import imageio_ffmpeg
 from pydantic import BaseModel, Field
+
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.util import get_remote_address
+from slowapi.errors import RateLimitExceeded
+from limits.strategies import FixedWindowRateLimiter  # noqa: F401  # ensure strategy is available
 
 from emergentintegrations.llm.chat import LlmChat, UserMessage
 from emergentintegrations.llm.openai.speech_to_text import OpenAISpeechToText
@@ -45,8 +50,48 @@ db = client[os.environ["DB_NAME"]]
 
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 
+# ---- Security caps (SEC-001) ----
+# Absolute max size for the base64-encoded audio payload in the request body.
+# 20 MB of base64 decodes to ~15 MB of raw audio — enough for a full song at
+# reasonable bitrate but blocks abusive large uploads.
+MAX_BASE64_BYTES = 20 * 1024 * 1024  # 20 MB encoded
+MAX_DECODED_BYTES = 15 * 1024 * 1024  # 15 MB decoded
+
+# Rate limiting: keyed by client IP for anonymous endpoints.
+def _client_key(request: Request) -> str:
+    # Prefer X-Forwarded-For (behind ingress) then remote address.
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return get_remote_address(request)
+
+limiter = Limiter(
+    key_func=_client_key,
+    default_limits=[],
+    strategy="fixed-window",  # deterministic under async bursts (vs moving-window default)
+)
+
 app = FastAPI()
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
 api_router = APIRouter(prefix="/api")
+
+
+# ---- Device ID resolution (SEC-002) ----
+def resolve_device_id(
+    header_value: Optional[str],
+    fallback: Optional[str] = None,
+) -> str:
+    """Resolve the caller's device_id.
+
+    Priority: X-Device-Id header (new, private) > body/query fallback (legacy).
+    Raises 400 if neither is present or the value is too short.
+    """
+    val = (header_value or "").strip() or (fallback or "").strip()
+    if not val or len(val) < 8:
+        raise HTTPException(status_code=400, detail="device_id required")
+    return val
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -130,30 +175,40 @@ def estimate_key(y: np.ndarray, sr: int) -> str:
 def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
     """Run librosa analysis on raw audio bytes.
     Returns (metrics_dict, path_to_wav_for_whisper). Caller must delete the wav file.
+    Guarantees that on ANY error, all intermediate temp files are unlinked.
     """
     suffix = Path(filename).suffix.lower() or ".wav"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(audio_bytes)
-        tmp_path = tmp.name
-
-    # For non-native formats, transcode to WAV via bundled ffmpeg (soundfile can then read it)
-    wav_path = tmp_path
-    needs_transcode = suffix not in (".wav", ".flac", ".ogg", ".oga")
-    if needs_transcode:
-        wav_path = tmp_path + ".wav"
-        try:
-            import subprocess
-            subprocess.run(
-                [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "22050", wav_path],
-                check=True,
-                capture_output=True,
-                timeout=30,
-            )
-        except Exception as e:
-            logger.warning(f"ffmpeg transcode failed, falling back to librosa direct load: {e}")
-            wav_path = tmp_path
-
+    tmp_path: Optional[str] = None
+    wav_path: Optional[str] = None
+    success = False
     try:
+        with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+            tmp.write(audio_bytes)
+            tmp_path = tmp.name
+
+        # For non-native formats, transcode to WAV via bundled ffmpeg
+        wav_path = tmp_path
+        needs_transcode = suffix not in (".wav", ".flac", ".ogg", ".oga")
+        if needs_transcode:
+            wav_path = tmp_path + ".wav"
+            try:
+                import subprocess
+                subprocess.run(
+                    [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "22050", wav_path],
+                    check=True,
+                    capture_output=True,
+                    timeout=30,
+                )
+            except Exception as e:
+                logger.warning(f"ffmpeg transcode failed, falling back to librosa direct load: {e}")
+                # Remove failed wav artifact if it was partially written
+                if wav_path != tmp_path:
+                    try:
+                        os.unlink(wav_path)
+                    except Exception:
+                        pass
+                wav_path = tmp_path
+
         # Load mono at 22050 Hz, limit to first 90s for speed
         y, sr = librosa.load(wav_path, sr=22050, mono=True, duration=90.0)
         if y.size == 0:
@@ -176,15 +231,25 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
             "energy": round(energy, 3),
             "duration": round(duration, 2),
         }
-    finally:
-        # Only delete the original if we transcoded (we keep the wav for Whisper)
-        if wav_path != tmp_path:
+        success = True
+        # On success: delete the original if we transcoded (keep wav for Whisper),
+        # otherwise return the single path we have.
+        if wav_path != tmp_path and tmp_path:
             try:
                 os.unlink(tmp_path)
             except Exception:
                 pass
-
-    return metrics, wav_path
+        return metrics, wav_path
+    finally:
+        # On failure: unlink EVERY temp path we created so nothing leaks.
+        if not success:
+            for p in {tmp_path, wav_path}:
+                if not p:
+                    continue
+                try:
+                    os.unlink(p)
+                except Exception:
+                    pass
 
 
 # ---------------- AI helpers ----------------
@@ -303,9 +368,11 @@ def localize_lang_name(iso: str, ui_lang: str = "en") -> str:
 async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
     """Use OpenAI Whisper via emergentintegrations to detect the vocal language.
     Returns ISO 639-1 code (e.g. 'ja') or None if detection fails / instrumental.
+    Guarantees any transcoded temp file is unlinked.
     """
     if not EMERGENT_LLM_KEY:
         return None
+    transcoded: Optional[str] = None
     try:
         stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
         # Convert to a Whisper-supported extension if needed. Prefer wav for reliability.
@@ -313,12 +380,14 @@ async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
         ext = Path(audio_path).suffix.lstrip(".").lower()
         if ext not in ("mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"):
             target = audio_path + ".wav"
+            transcoded = target
             import subprocess
             subprocess.run(
                 [_ffmpeg_bin, "-y", "-i", audio_path, "-ac", "1", "-ar", "16000", target],
                 check=True, capture_output=True, timeout=30,
             )
-        resp = await stt.transcribe(open(target, "rb"), model="whisper-1", response_format="verbose_json")
+        with open(target, "rb") as _fh:
+            resp = await stt.transcribe(_fh, model="whisper-1", response_format="verbose_json")
         # LiteLLM returns a dict-like object with .language field
         detected = None
         if hasattr(resp, "language"):
@@ -329,6 +398,12 @@ async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
     except Exception as e:
         logger.warning(f"Whisper detection failed: {e}")
         return None
+    finally:
+        if transcoded:
+            try:
+                os.unlink(transcoded)
+            except Exception:
+                pass
 
 
 def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str = "en", artist: str = "") -> str:
@@ -493,9 +568,19 @@ async def root():
 
 
 @api_router.post("/analyze/audio", response_model=AnalysisResult)
-async def analyze_audio(req: AudioAnalyzeRequest):
-    if not req.device_id or len(req.device_id) < 8:
-        raise HTTPException(status_code=400, detail="device_id required")
+@limiter.limit("20/hour")
+async def analyze_audio(
+    request: Request,
+    req: AudioAnalyzeRequest,
+    x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
+):
+    # SEC-002: prefer X-Device-Id header, fallback to body for legacy clients.
+    device_id = resolve_device_id(x_device_id, req.device_id)
+
+    # SEC-001: hard cap on encoded payload size BEFORE any decode/AI work.
+    if len(req.audio_base64) > MAX_BASE64_BYTES:
+        raise HTTPException(status_code=413, detail="Audio payload too large (max 20MB)")
+
     try:
         audio_bytes = base64.b64decode(req.audio_base64)
     except Exception:
@@ -503,6 +588,8 @@ async def analyze_audio(req: AudioAnalyzeRequest):
 
     if len(audio_bytes) < 1000:
         raise HTTPException(status_code=400, detail="Audio too small")
+    if len(audio_bytes) > MAX_DECODED_BYTES:
+        raise HTTPException(status_code=413, detail="Decoded audio too large (max 15MB)")
 
     try:
         metrics, wav_for_stt = analyze_audio_bytes(audio_bytes, req.filename)
@@ -564,7 +651,7 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         tempo_description=ai.get("tempo_description") or tempo_description(metrics["bpm"]),
         energy_description=ai.get("energy_description") or energy_description(metrics["energy"]),
         language=req.language,
-        device_id=req.device_id,
+        device_id=device_id,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),
         pitch_suno=ai.get("pitch_suno", ""),
@@ -576,9 +663,13 @@ async def analyze_audio(req: AudioAnalyzeRequest):
 
 
 @api_router.post("/analyze/spotify", response_model=AnalysisResult)
-async def analyze_spotify(req: SpotifyAnalyzeRequest):
-    if not req.device_id or len(req.device_id) < 8:
-        raise HTTPException(status_code=400, detail="device_id required")
+@limiter.limit("20/hour")
+async def analyze_spotify(
+    request: Request,
+    req: SpotifyAnalyzeRequest,
+    x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
+):
+    device_id = resolve_device_id(x_device_id, req.device_id)
     if "spotify.com" not in req.url and "spotify:" not in req.url:
         raise HTTPException(status_code=400, detail="Not a Spotify URL")
 
@@ -661,7 +752,7 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
         tempo_description=ai.get("tempo_description") or tempo_description(bpm_val),
         energy_description=ai.get("energy_description") or energy_description(energy_val),
         language=req.language,
-        device_id=req.device_id,
+        device_id=device_id,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),
         pitch_suno=ai.get("pitch_suno", ""),
@@ -674,39 +765,52 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
 
 
 @api_router.get("/history", response_model=List[AnalysisResult])
-async def history(device_id: str = ""):
-    if not device_id or len(device_id) < 8:
-        raise HTTPException(status_code=400, detail="device_id required")
-    items = await db.analyses.find({"device_id": device_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
+async def history(
+    device_id: str = "",
+    x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
+):
+    did = resolve_device_id(x_device_id, device_id)
+    items = await db.analyses.find({"device_id": did}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return [AnalysisResult(**i) for i in items]
 
 
 @api_router.get("/analysis/{analysis_id}", response_model=AnalysisResult)
-async def get_analysis(analysis_id: str, device_id: str = ""):
-    if not device_id or len(device_id) < 8:
-        raise HTTPException(status_code=400, detail="device_id required")
-    item = await db.analyses.find_one({"id": analysis_id, "device_id": device_id}, {"_id": 0})
+async def get_analysis(
+    analysis_id: str,
+    device_id: str = "",
+    x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
+):
+    did = resolve_device_id(x_device_id, device_id)
+    item = await db.analyses.find_one({"id": analysis_id, "device_id": did}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Not found")
     return AnalysisResult(**item)
 
 
 @api_router.delete("/analysis/{analysis_id}")
-async def delete_analysis(analysis_id: str, device_id: str = ""):
-    if not device_id or len(device_id) < 8:
-        raise HTTPException(status_code=400, detail="device_id required")
-    res = await db.analyses.delete_one({"id": analysis_id, "device_id": device_id})
+async def delete_analysis(
+    analysis_id: str,
+    device_id: str = "",
+    x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
+):
+    did = resolve_device_id(x_device_id, device_id)
+    res = await db.analyses.delete_one({"id": analysis_id, "device_id": did})
     return {"deleted": res.deleted_count}
 
 
 app.include_router(api_router)
 
+# CORS: no cookie-based auth is used, so we disable credentials and keep the
+# wildcard for mobile clients (native fetch does not send Origin from iOS,
+# but Expo dev/web previews may). Dropping `allow_credentials=True` avoids
+# the Starlette reflect-origin quirk flagged by the audit.
 app.add_middleware(
     CORSMiddleware,
-    allow_credentials=True,
+    allow_credentials=False,
     allow_origins=["*"],
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Device-Id", "Authorization"],
+    expose_headers=[],
 )
 
 

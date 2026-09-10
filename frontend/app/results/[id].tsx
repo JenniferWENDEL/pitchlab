@@ -17,6 +17,7 @@ import Animated, { FadeInDown, FadeIn } from "react-native-reanimated";
 import { colors, radius, spacing, BACKEND_URL } from "../../src/theme";
 import { useT } from "../../src/i18n";
 import { getDeviceId } from "../../src/lib/device";
+import { apiFetch } from "../../src/lib/api";
 
 type Result = {
   id: string;
@@ -66,7 +67,7 @@ export default function ResultsScreen() {
     (async () => {
       try {
         const device_id = await getDeviceId();
-        const r = await fetch(`${BACKEND_URL}/api/analysis/${id}?device_id=${encodeURIComponent(device_id)}`);
+        const r = await apiFetch(`/api/analysis/${id}?device_id=${encodeURIComponent(device_id)}`);
         if (r.ok) setData(await r.json());
       } catch {}
     })();

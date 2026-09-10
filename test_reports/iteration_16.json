@@ -1,0 +1,38 @@
+{
+  "summary": "TestFlight bug-fix verification complete for PitchLab. Static grep confirms record.tsx (line 19) and upload.tsx (line 13) import FileSystem from 'expo-file-system/legacy' — the deprecated top-level import is gone. Both files call FileSystem.readAsStringAsync(uri, { encoding: 'base64' }) (record.tsx:143, upload.tsx:89). /app/frontend/src/lib/api.ts exists with assertBackendUrl() (throws when EXPO_PUBLIC_BACKEND_URL missing or non-HTTPS) and apiFetch() (wraps 'Network request failed' into 'Cannot reach PitchLab servers (<url>). Check your internet connection...'). All 5 call sites use apiFetch for /api/* — record.tsx:168, upload.tsx:104, spotify.tsx:35, history.tsx:42, results/[id].tsx:70 (raw fetch() only remains for reading local blob URIs on web, which is correct). app.json is correct: version '1.0.1', ios.buildNumber '2', ios.infoPlist.ITSAppUsesNonExemptEncryption=false, ios.bundleIdentifier='com.jenniferwendel.pitchlab'. Backend sanity: created /app/backend/tests/test_testflight_bugfix_sanity.py with 6 tests — POST /api/analyze/audio (base64 WAV + m4a filename → 200, source='microphone', bpm_source='librosa'), POST /api/analyze/spotify (Blinding Lights track → 200, cover_image, pitch_suno populated), GET /api/history?device_id= (200, device-isolated, no _id leak), plus 3 negative device_id-guard tests — ALL 6 PASSED in 39.82s against public preview URL. Frontend smoke test via Playwright (375x667 mobile viewport): home, paywall (restore text present), privacy, terms all render with no red-screen. No regression detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": [
+      {"component": "web-only style warnings", "issue": "Metro logs 'shadow*' and 'textShadow*' style props deprecated warnings on web preview only. This is a react-native-web deprecation; native builds are unaffected. Non-blocking. Could migrate to boxShadow/textShadow later. Reference: /app/frontend/app/record.tsx:346, /app/frontend/app/results/[id].tsx:324"}
+    ]
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_testflight_bugfix_sanity.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "(Optional, non-blocking) Migrate `shadow*` and `textShadow*` style props to `boxShadow` / `textShadow` shorthand to silence react-native-web deprecation warnings. No impact on iOS/TestFlight — native still honours legacy props.",
+    "(Optional) Consider tightening assertBackendUrl() to actually throw on preview/localhost URLs for production builds — right now it only comments about it (api.ts:11-15). The current logic only hard-throws on non-HTTPS or missing URL, which is sufficient for the reported bug fix."
+  ],
+  "critical_code_review_comments": [
+    "expo-file-system/legacy import correctly restores readAsStringAsync API on SDK 54 (the new module split moved it out of the top-level module). Both record.tsx and upload.tsx correctly use encoding: 'base64'.",
+    "apiFetch() correctly catches only the 'network request failed' case and rethrows other errors unchanged — good: it won't mask real HTTP errors or JSON parse errors.",
+    "Every /api/* call in the app funnels through apiFetch. Raw fetch() usage remaining (record.tsx:139, upload.tsx:85) is for reading LOCAL file URIs on Platform.OS === 'web' only, which is correct (that fetch is not for the backend).",
+    "app.json ITSAppUsesNonExemptEncryption:false is required for App Store review to skip export-compliance every submission — correctly set."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_testflight_bugfix_sanity.py (new — 6 tests, all pass)"
+  ],
+  "success_rate": {"backend": "100% (6/6)", "frontend": "100% (4/4 smoke screens render, no red-screen)"},
+  "seed_data_creation": "2 ephemeral analyses created during tests (1 synthetic-audio microphone entry, 1 Spotify Blinding Lights entry). Both DELETEd at end of their respective tests via /api/analysis/{id}?device_id=.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "TestFlight bug-fix release verified end-to-end via static grep + backend sanity + frontend smoke. Actual native readAsStringAsync execution can only be verified on a real iOS device — code-level migration to expo-file-system/legacy is confirmed. If retesting, run: pytest /app/backend/tests/test_testflight_bugfix_sanity.py -v (39s).",
+  "rca_of_issue": "Original TestFlight crashes: (1) readAsStringAsync — SDK 54 split expo-file-system; the top-level module dropped legacy sync-string APIs. Fix: import from 'expo-file-system/legacy'. Verified. (2) Spotify 'Network request failed' — generic fetch error hid the real cause (likely HTTPS/URL config in built app). apiFetch now surfaces the URL in the error message so users see actionable text and future support can diagnose faster. Verified via api.ts source review."
+}
