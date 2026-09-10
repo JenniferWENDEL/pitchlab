@@ -55,13 +55,15 @@ logger = logging.getLogger(__name__)
 # ---------------- Models ----------------
 class AudioAnalyzeRequest(BaseModel):
     filename: str
-    audio_base64: str  # base64 of audio bytes (mp3/wav/m4a/etc.)
+    audio_base64: str
     language: str = "en"
+    device_id: str = ""
 
 
 class SpotifyAnalyzeRequest(BaseModel):
     url: str
     language: str = "en"
+    device_id: str = ""
 
 
 class AnalysisResult(BaseModel):
@@ -87,6 +89,7 @@ class AnalysisResult(BaseModel):
     pitch_suno: str
     summary: str
     language: str = "en"
+    device_id: str = ""
     cover_image: Optional[str] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -491,6 +494,8 @@ async def root():
 
 @api_router.post("/analyze/audio", response_model=AnalysisResult)
 async def analyze_audio(req: AudioAnalyzeRequest):
+    if not req.device_id or len(req.device_id) < 8:
+        raise HTTPException(status_code=400, detail="device_id required")
     try:
         audio_bytes = base64.b64decode(req.audio_base64)
     except Exception:
@@ -559,6 +564,7 @@ async def analyze_audio(req: AudioAnalyzeRequest):
         tempo_description=ai.get("tempo_description") or tempo_description(metrics["bpm"]),
         energy_description=ai.get("energy_description") or energy_description(metrics["energy"]),
         language=req.language,
+        device_id=req.device_id,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),
         pitch_suno=ai.get("pitch_suno", ""),
@@ -571,6 +577,8 @@ async def analyze_audio(req: AudioAnalyzeRequest):
 
 @api_router.post("/analyze/spotify", response_model=AnalysisResult)
 async def analyze_spotify(req: SpotifyAnalyzeRequest):
+    if not req.device_id or len(req.device_id) < 8:
+        raise HTTPException(status_code=400, detail="device_id required")
     if "spotify.com" not in req.url and "spotify:" not in req.url:
         raise HTTPException(status_code=400, detail="Not a Spotify URL")
 
@@ -653,6 +661,7 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
         tempo_description=ai.get("tempo_description") or tempo_description(bpm_val),
         energy_description=ai.get("energy_description") or energy_description(energy_val),
         language=req.language,
+        device_id=req.device_id,
         pitch_concept=ai.get("pitch_concept", ""),
         pitch_marketing=ai.get("pitch_marketing", ""),
         pitch_suno=ai.get("pitch_suno", ""),
@@ -665,22 +674,28 @@ async def analyze_spotify(req: SpotifyAnalyzeRequest):
 
 
 @api_router.get("/history", response_model=List[AnalysisResult])
-async def history():
-    items = await db.analyses.find({}, {"_id": 0}).sort("created_at", -1).to_list(100)
+async def history(device_id: str = ""):
+    if not device_id or len(device_id) < 8:
+        raise HTTPException(status_code=400, detail="device_id required")
+    items = await db.analyses.find({"device_id": device_id}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return [AnalysisResult(**i) for i in items]
 
 
 @api_router.get("/analysis/{analysis_id}", response_model=AnalysisResult)
-async def get_analysis(analysis_id: str):
-    item = await db.analyses.find_one({"id": analysis_id}, {"_id": 0})
+async def get_analysis(analysis_id: str, device_id: str = ""):
+    if not device_id or len(device_id) < 8:
+        raise HTTPException(status_code=400, detail="device_id required")
+    item = await db.analyses.find_one({"id": analysis_id, "device_id": device_id}, {"_id": 0})
     if not item:
         raise HTTPException(status_code=404, detail="Not found")
     return AnalysisResult(**item)
 
 
 @api_router.delete("/analysis/{analysis_id}")
-async def delete_analysis(analysis_id: str):
-    res = await db.analyses.delete_one({"id": analysis_id})
+async def delete_analysis(analysis_id: str, device_id: str = ""):
+    if not device_id or len(device_id) < 8:
+        raise HTTPException(status_code=400, detail="device_id required")
+    res = await db.analyses.delete_one({"id": analysis_id, "device_id": device_id})
     return {"deleted": res.deleted_count}
 
 

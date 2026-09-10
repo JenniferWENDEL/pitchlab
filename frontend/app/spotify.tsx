@@ -15,6 +15,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import { useT } from "../src/i18n";
+import { getDeviceId } from "../src/lib/device";
 
 export default function SpotifyScreen() {
   const router = useRouter();
@@ -29,10 +30,11 @@ export default function SpotifyScreen() {
     }
     try {
       setLoading(true);
+      const device_id = await getDeviceId();
       const r = await fetch(`${BACKEND_URL}/api/analyze/spotify`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url, language: lang }),
+        body: JSON.stringify({ url, language: lang, device_id }),
       });
       if (!r.ok) {
         const t = await r.text();

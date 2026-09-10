@@ -14,6 +14,7 @@ import * as FileSystem from "expo-file-system";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import { useT } from "../src/i18n";
+import { getDeviceId } from "../src/lib/device";
 
 const AUDIO_EXTS = [
   "mp3", "wav", "m4a", "aac", "ogg", "oga", "flac",
@@ -98,10 +99,11 @@ export default function Upload() {
       }
 
       const name = file.name || `track.${extOf(file.uri) || "m4a"}`;
+      const device_id = await getDeviceId();
       const r = await fetch(`${BACKEND_URL}/api/analyze/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: name, audio_base64: base64, language: lang }),
+        body: JSON.stringify({ filename: name, audio_base64: base64, language: lang, device_id }),
       });
       if (!r.ok) {
         const t = await r.text();

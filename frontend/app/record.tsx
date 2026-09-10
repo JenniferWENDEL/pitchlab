@@ -29,6 +29,7 @@ import Animated, {
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import Waveform from "../src/components/Waveform";
 import { useT } from "../src/i18n";
+import { getDeviceId } from "../src/lib/device";
 
 const AUTO_STOP_SEC = 20;
 
@@ -161,11 +162,12 @@ export default function Record() {
       const rawExt = uri.split(".").pop()?.split("?")[0] || "m4a";
       const ext = rawExt.length <= 5 ? rawExt.toLowerCase() : "m4a";
       const filename = `record-${Date.now()}.${ext}`;
+      const device_id = await getDeviceId();
 
       const r = await fetch(`${BACKEND_URL}/api/analyze/audio`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename, audio_base64: base64, language: lang }),
+        body: JSON.stringify({ filename, audio_base64: base64, language: lang, device_id }),
       });
       if (!r.ok) {
         const txt = await r.text();

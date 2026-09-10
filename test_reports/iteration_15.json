@@ -1,0 +1,35 @@
+{
+  "summary": "Backend per-device isolation contract fully verified for PitchLab. Created /app/backend/tests/test_device_isolation.py with 17 focused tests covering: (1) POST /api/analyze/audio and /api/analyze/spotify reject requests with missing or <8-char device_id (400 'device_id required'), (2) GET /api/history, GET /api/analysis/{id}, DELETE /api/analysis/{id} all reject calls without device_id query param (400), (3) full two-device flow — Device A analyzes Blinding Lights, Device B analyzes Shape of You; each device's /api/history returns ONLY its own analyses (no cross-device leak, all returned items carry the correct device_id and no _id field), (4) GET /api/analysis/{a_id}?device_id=<B> returns 404, GET with owning device returns 200, (5) DELETE with wrong device returns deleted=0 and record still fetchable by owner; DELETE with owner returns deleted=1 and subsequent GET returns 404. All 17 tests PASSED in 37.59s against the public preview URL (EXPO_PUBLIC_BACKEND_URL). Isolation contract holds.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_device_isolation.py",
+    "/app/test_reports/pytest/pytest_results.xml"
+  ],
+  "action_items": [
+    "STALE TEST: /app/backend/tests/test_history_and_crud.py still uses the OLD contract (no device_id) and will now fail if run in a regression sweep. Main agent should either delete it or migrate its 4 tests to pass device_id. The new test_device_isolation.py already covers the same surface (history listing, 404, delete flow) with the new contract.",
+    "STALE TESTS (heads-up, not blocking this feature): test_analyze_audio.py, test_analyze_spotify.py, test_language_and_origin.py, test_analyze_audio_formats.py, test_spotify_preview_pipeline.py, test_iso_countries_and_vocal.py, test_whisper_vocal_language.py, test_regression.py — any of these POSTing to /api/analyze/* WITHOUT device_id will now hit 400. Main agent should sweep and add a fixed test device_id (e.g. 'test-device-1234567890') to their payloads if he wants full regression back to green."
+  ],
+  "critical_code_review_comments": [
+    "server.py enforces device_id consistently at both write endpoints (audio + spotify) and all 3 read/delete endpoints with the same >=8 char rule. Good.",
+    "MongoDB query filter uses {'device_id': device_id} together with 'id' for both GET-by-id and DELETE, so a wrong device_id naturally yields no match (404 for GET, deleted=0 for DELETE). Correct isolation semantics.",
+    "AnalysisResult model includes device_id and it is stamped from req.device_id before insert_one — verified in response bodies during isolation tests."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_device_isolation.py (new — 17 tests, all pass)"
+  ],
+  "success_rate": {"backend": "100%", "frontend": "N/A (backend-only per request)"},
+  "seed_data_creation": "Two ephemeral Spotify analyses created (Blinding Lights for Device A, Shape of You for Device B); both cleaned up at end of the flow via DELETE.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Isolation contract (device_id required on all /api/analyze/*, /api/history, /api/analysis/{id} GET+DELETE; strict per-device filtering) is verified. For any future backend regression run, use test_device_isolation.py as the source-of-truth for the current contract. Other test_* files under /app/backend/tests/ predate the device_id contract and will 400 unless migrated.",
+  "rca_of_issue": "N/A — feature verified, no bug."
+}

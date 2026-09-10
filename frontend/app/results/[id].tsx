@@ -16,6 +16,7 @@ import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeInDown, FadeIn } from "react-native-reanimated";
 import { colors, radius, spacing, BACKEND_URL } from "../../src/theme";
 import { useT } from "../../src/i18n";
+import { getDeviceId } from "../../src/lib/device";
 
 type Result = {
   id: string;
@@ -64,7 +65,8 @@ export default function ResultsScreen() {
   useEffect(() => {
     (async () => {
       try {
-        const r = await fetch(`${BACKEND_URL}/api/analysis/${id}`);
+        const device_id = await getDeviceId();
+        const r = await fetch(`${BACKEND_URL}/api/analysis/${id}?device_id=${encodeURIComponent(device_id)}`);
         if (r.ok) setData(await r.json());
       } catch {}
     })();

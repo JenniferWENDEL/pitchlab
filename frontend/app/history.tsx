@@ -13,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing, BACKEND_URL } from "../src/theme";
 import { useT } from "../src/i18n";
+import { getDeviceId } from "../src/lib/device";
 
 type Item = {
   id: string;
@@ -36,7 +37,8 @@ export default function History() {
   const load = useCallback(async () => {
     try {
       setRefreshing(true);
-      const r = await fetch(`${BACKEND_URL}/api/history`);
+      const device_id = await getDeviceId();
+      const r = await fetch(`${BACKEND_URL}/api/history?device_id=${encodeURIComponent(device_id)}`);
       if (r.ok) setItems(await r.json());
     } catch {}
     setRefreshing(false);
