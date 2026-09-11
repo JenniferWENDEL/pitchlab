@@ -527,6 +527,16 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str 
     )
 
 
+import asyncio
+
+
+# Hard upper bound for the GPT-5.2 call. Cloudflare cuts off origin responses
+# around 100 s, so we deliberately give up on the LLM after 45 s and let the
+# caller ship a partial result built from the already-computed librosa
+# metrics. This trades a nicer AI narrative for a guaranteed response.
+LLM_TIMEOUT_S = 45
+
+
 async def call_llm(prompt: str, session_id: str) -> dict:
     chat = LlmChat(
         api_key=EMERGENT_LLM_KEY,
@@ -534,7 +544,12 @@ async def call_llm(prompt: str, session_id: str) -> dict:
         system_message=SYSTEM_PROMPT,
     ).with_model("openai", "gpt-5.2")
 
-    raw = await chat.send_message(UserMessage(text=prompt))
+    # Enforce a hard deadline on the LLM call. asyncio.TimeoutError propagates
+    # to the route, which then builds a librosa-only partial response.
+    raw = await asyncio.wait_for(
+        chat.send_message(UserMessage(text=prompt)),
+        timeout=LLM_TIMEOUT_S,
+    )
     raw = raw.strip()
     # Strip code fences if present
     if raw.startswith("```"):
@@ -620,6 +635,32 @@ def fetch_spotify_metadata(url: str) -> dict:
     return meta
 
 
+def _partial_ai_from_metrics(metrics: dict, language: str = "en") -> dict:
+    """Build a librosa-only fallback dict shaped like the LLM JSON output.
+    Used when the GPT-5.2 call times out or errors so the client still gets
+    a usable response (BPM, key, energy, duration) instead of an HTTP 500/520.
+    """
+    bpm = float(metrics.get("bpm") or 0)
+    energy_v = float(metrics.get("energy") or 0)
+    return {
+        "genre": "Analysis pending",
+        "sub_genres": [],
+        "mood": "—",
+        "instruments": [],
+        "origin_countries": [],
+        "vocal_language": "",
+        "vocal_language_country": "",
+        "tempo_description": tempo_description(bpm),
+        "energy_description": energy_description(energy_v),
+        "ai_bpm_estimate": bpm,
+        "ai_key_estimate": metrics.get("key") or "—",
+        "summary": "AI narrative is still being generated. The audio metrics below (BPM, key, energy) are measured directly from your track.",
+        "pitch_concept": "",
+        "pitch_marketing": "",
+        "pitch_suno": "",
+    }
+
+
 # ---------------- Routes ----------------
 @api_router.get("/")
 async def root():
@@ -674,11 +715,16 @@ async def analyze_audio(
         pass
     gc.collect()
 
+    llm_timed_out = False
     try:
         ai = await call_llm(
             build_prompt(metrics, title, True, language=req.language),
             session_id=f"audio-{uuid.uuid4()}",
         )
+    except asyncio.TimeoutError:
+        logger.warning(f"LLM call exceeded {LLM_TIMEOUT_S}s — returning partial result with librosa metrics only")
+        ai = _partial_ai_from_metrics(metrics, language=req.language)
+        llm_timed_out = True
     except Exception as e:
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
@@ -797,6 +843,11 @@ async def analyze_spotify(
 
     try:
         ai = await call_llm(prompt, session_id=f"spotify-{uuid.uuid4()}")
+    except asyncio.TimeoutError:
+        logger.warning(f"LLM call exceeded {LLM_TIMEOUT_S}s (Spotify) — returning partial result")
+        # If we have librosa metrics from the preview, use them; otherwise use
+        # neutral placeholders so the client still receives a well-formed JSON.
+        ai = _partial_ai_from_metrics(metrics or {}, language=req.language)
     except Exception as e:
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
