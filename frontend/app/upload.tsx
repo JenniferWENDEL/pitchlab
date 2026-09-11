@@ -79,30 +79,14 @@ export default function Upload() {
     }
   };
 
-  // PROD ingress caps request body around ~1-2 MB. To stay well under that
-  // limit for any input size, we read only the first ~600 KB of the file —
-  // enough for ~30-45 s of a typical 128 kbps MP3, which is more than the
-  // 25 s our backend analyzes anyway. Base64-encoded that is ~800 KB.
-  const MAX_UPLOAD_BYTES = 600 * 1024;
-
   const readUriAsBase64 = async (uri: string): Promise<string> => {
-    if (uri.startsWith("data:")) {
-      const b64 = uri.split(",")[1] || "";
-      return b64.slice(0, Math.ceil((MAX_UPLOAD_BYTES * 4) / 3));
-    }
+    if (uri.startsWith("data:")) return uri.split(",")[1];
     if (Platform.OS === "web") {
       const resp = await fetch(uri);
       const blob = await resp.blob();
-      const sliced = blob.slice(0, MAX_UPLOAD_BYTES);
-      return await blobToBase64(sliced);
+      return await blobToBase64(blob);
     }
-    // Native: read only the first MAX_UPLOAD_BYTES bytes to stay under the
-    // production ingress body-size cap.
-    return await FileSystem.readAsStringAsync(uri, {
-      encoding: "base64",
-      length: MAX_UPLOAD_BYTES,
-      position: 0,
-    });
+    return await FileSystem.readAsStringAsync(uri, { encoding: "base64" });
   };
 
   const analyze = async () => {
