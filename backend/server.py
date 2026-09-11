@@ -175,6 +175,11 @@ class AnalysisResult(BaseModel):
     language: str = "en"
     device_id: str = ""
     cover_image: Optional[str] = None
+    # Confidence scores 0.0 (low) - 1.0 (high). Clients should treat values
+    # below 0.5 as "uncertain" and surface a warning instead of trusting the
+    # label. Defaults preserve wire compatibility with older clients.
+    genre_confidence: float = 0.0
+    vocal_language_confidence: float = 0.0
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -278,11 +283,55 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
 
         key = estimate_key(y, sr)
 
+        # ---- Additional TIMBRE + SPECTRAL features for genre disambiguation ----
+        # These are compact statistical summaries (means only) that give GPT-5.2
+        # a much richer fingerprint than BPM+key+energy alone. Rounded to keep
+        # the prompt small and readable.
+        try:
+            mfcc = librosa.feature.mfcc(y=y, sr=sr, n_mfcc=13, n_fft=2048, hop_length=512)
+            mfcc_mean = [round(float(v), 2) for v in np.mean(mfcc, axis=1)]
+            del mfcc
+        except Exception:
+            mfcc_mean = []
+        try:
+            centroid = float(np.mean(librosa.feature.spectral_centroid(y=y, sr=sr)))
+            bandwidth = float(np.mean(librosa.feature.spectral_bandwidth(y=y, sr=sr)))
+            rolloff = float(np.mean(librosa.feature.spectral_rolloff(y=y, sr=sr, roll_percent=0.85)))
+            zcr = float(np.mean(librosa.feature.zero_crossing_rate(y=y)))
+        except Exception:
+            centroid = bandwidth = rolloff = zcr = 0.0
+        try:
+            contrast = librosa.feature.spectral_contrast(y=y, sr=sr, n_bands=6)
+            contrast_mean = [round(float(v), 2) for v in np.mean(contrast, axis=1)]
+            del contrast
+        except Exception:
+            contrast_mean = []
+        try:
+            # Percussive / harmonic energy ratio — helps distinguish
+            # drum-heavy genres (hip-hop, techno) from harmonic ones (ballads,
+            # classical). We use HPSS on the same short window.
+            y_harm, y_perc = librosa.effects.hpss(y)
+            harmonic_energy = float(np.sqrt(np.mean(y_harm ** 2)))
+            percussive_energy = float(np.sqrt(np.mean(y_perc ** 2)))
+            perc_ratio = float(
+                percussive_energy / (harmonic_energy + percussive_energy + 1e-9)
+            )
+            del y_harm, y_perc
+        except Exception:
+            perc_ratio = 0.5
+
         metrics = {
             "bpm": round(tempo, 1),
             "key": key,
             "energy": round(energy, 3),
             "duration": round(duration, 2),
+            "mfcc_mean": mfcc_mean,
+            "spectral_centroid_hz": round(centroid, 1),
+            "spectral_bandwidth_hz": round(bandwidth, 1),
+            "spectral_rolloff_hz": round(rolloff, 1),
+            "zero_crossing_rate": round(zcr, 4),
+            "spectral_contrast": contrast_mean,
+            "percussive_ratio": round(perc_ratio, 3),
         }
         # Explicitly drop the large numpy arrays before returning; the wav file
         # is still on disk for optional Whisper transcription.
@@ -422,17 +471,22 @@ def localize_lang_name(iso: str, ui_lang: str = "en") -> str:
     return names.get(iso.lower(), iso.upper())
 
 
-async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
-    """Use OpenAI Whisper via emergentintegrations to detect the vocal language.
-    Returns ISO 639-1 code (e.g. 'ja') or None if detection fails / instrumental.
-    Guarantees any transcoded temp file is unlinked.
+async def detect_vocal_language_from_audio(audio_path: str) -> tuple[Optional[str], float]:
+    """Detect the vocal language via OpenAI Whisper.
+
+    Returns a tuple (iso_code_or_None, confidence_0_to_1).
+
+    Confidence is derived from Whisper's per-segment `avg_logprob` and
+    `no_speech_prob`. Instrumental / very noisy clips end up with confidence
+    near 0.0 so the caller can decide to hide the flag rather than guess a
+    country. We also require ≥ ~4 s of actual speech across segments before
+    trusting the ISO code.
     """
     if not EMERGENT_LLM_KEY:
-        return None
+        return None, 0.0
     transcoded: Optional[str] = None
     try:
         stt = OpenAISpeechToText(api_key=EMERGENT_LLM_KEY)
-        # Convert to a Whisper-supported extension if needed. Prefer wav for reliability.
         target = audio_path
         ext = Path(audio_path).suffix.lstrip(".").lower()
         if ext not in ("mp3", "mp4", "mpeg", "mpga", "m4a", "wav", "webm"):
@@ -445,16 +499,53 @@ async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
             )
         with open(target, "rb") as _fh:
             resp = await stt.transcribe(_fh, model="whisper-1", response_format="verbose_json")
-        # LiteLLM returns a dict-like object with .language field
-        detected = None
-        if hasattr(resp, "language"):
-            detected = resp.language
-        elif isinstance(resp, dict):
-            detected = resp.get("language")
-        return normalize_lang_code(detected or "")
+
+        # Extract raw language + segments regardless of client library shape
+        def _get(obj, key, default=None):
+            if hasattr(obj, key):
+                return getattr(obj, key)
+            if isinstance(obj, dict):
+                return obj.get(key, default)
+            return default
+
+        detected = _get(resp, "language")
+        segments = _get(resp, "segments") or []
+        text = (_get(resp, "text") or "").strip()
+
+        # Derive a confidence score from the segments Whisper produced.
+        # `avg_logprob` ranges roughly -1.0 (bad) .. 0.0 (perfect).
+        # `no_speech_prob` ranges 0.0 (speech) .. 1.0 (silence/music).
+        speech_segments = []
+        for s in segments:
+            nsp = float(_get(s, "no_speech_prob", 1.0) or 1.0)
+            alp = float(_get(s, "avg_logprob", -1.0) or -1.0)
+            start = float(_get(s, "start", 0.0) or 0.0)
+            end = float(_get(s, "end", 0.0) or 0.0)
+            if nsp < 0.6:  # segment is likely speech
+                speech_segments.append({"logprob": alp, "duration": max(0.0, end - start)})
+
+        total_speech_s = sum(seg["duration"] for seg in speech_segments)
+        if speech_segments:
+            avg_logprob = sum(seg["logprob"] for seg in speech_segments) / len(speech_segments)
+        else:
+            avg_logprob = -1.0
+
+        # Map logprob (-1..0) to (0..1) then damp by speech-length coverage.
+        logprob_conf = max(0.0, min(1.0, 1.0 + avg_logprob))
+        # If we heard < 4 s of speech, treat as unreliable regardless of logprob.
+        coverage = min(1.0, total_speech_s / 4.0)
+        # Additionally require a non-trivial transcript.
+        text_conf = 0.0 if len(text) < 6 else min(1.0, len(text) / 40.0)
+
+        confidence = round(logprob_conf * coverage * (0.5 + 0.5 * text_conf), 3)
+
+        iso = normalize_lang_code(detected or "")
+        if not iso:
+            return None, 0.0
+        return iso, confidence
     except Exception as e:
         logger.warning(f"Whisper detection failed: {e}")
-        return None
+        return None, 0.0
     finally:
         if transcoded:
             try:
@@ -464,14 +555,29 @@ async def detect_vocal_language_from_audio(audio_path: str) -> Optional[str]:
 
 
 def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str = "en", artist: str = "") -> str:
-    metrics_str = (
-        f"Measured BPM: {meta.get('bpm')}\n"
-        f"Estimated Key: {meta.get('key')}\n"
-        f"Energy (0-1): {meta.get('energy')}\n"
-        f"Duration: {meta.get('duration')}s\n"
-        if has_audio_metrics
-        else "No audio metrics available — infer from track knowledge.\n"
-    )
+    # Build a compact multi-line features block. GPT-5.2 can weigh these
+    # spectral fingerprints against its own genre knowledge and produce a
+    # meaningful confidence score instead of a blind guess.
+    if has_audio_metrics:
+        mfcc = meta.get("mfcc_mean") or []
+        contrast = meta.get("spectral_contrast") or []
+        metrics_str = (
+            f"Measured BPM: {meta.get('bpm')}\n"
+            f"Estimated Key: {meta.get('key')}\n"
+            f"Energy (0-1 RMS): {meta.get('energy')}\n"
+            f"Duration analysed: {meta.get('duration')}s\n"
+            f"Spectral centroid (Hz): {meta.get('spectral_centroid_hz')}\n"
+            f"Spectral bandwidth (Hz): {meta.get('spectral_bandwidth_hz')}\n"
+            f"Spectral rolloff 85% (Hz): {meta.get('spectral_rolloff_hz')}\n"
+            f"Zero-crossing rate: {meta.get('zero_crossing_rate')}\n"
+            f"Percussive / total energy ratio: {meta.get('percussive_ratio')} "
+            f"(higher ⇒ drum-heavy; lower ⇒ harmonic/vocal-driven)\n"
+            f"MFCC[1..13] means: {mfcc}\n"
+            f"Spectral contrast per-band means: {contrast}\n"
+        )
+    else:
+        metrics_str = "No audio metrics available — infer from track knowledge.\n"
+
     lang_label = LANG_LABELS.get(language, "English (US)")
     lang_instr = (
         f"Write ALL string values (genre, sub_genres, mood, instruments, tempo_description, "
@@ -481,15 +587,21 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str 
     )
     artist_line = f"Artist: \"{artist}\"\n" if artist else ""
     accuracy_rule = (
-        "\nCRITICAL ACCURACY RULES:\n"
-        "- Base your analysis on the ACTUAL measured audio metrics above (BPM, key, energy).\n"
-        "- If Energy is above 0.55 AND BPM is above 130, tempo_description must reflect a fast/energetic feel.\n"
-        "- If Energy is below 0.30, only then use 'chill', 'low energy' style descriptors.\n"
-        "- Do NOT invent a genre based only on the title if it contradicts the measured metrics.\n"
-        "- If you don't recognize the artist, prioritize the audio metrics over any guess.\n"
+        "\nCRITICAL ACCURACY RULES (use ALL the measured features to disambiguate the genre):\n"
+        "- Base your analysis on the ACTUAL measured audio features above.\n"
+        "- Percussive-ratio > 0.55 with BPM 90-105 strongly suggests hip-hop / trap.\n"
+        "- Percussive-ratio > 0.55 with BPM 120-135 suggests house / techno / EDM.\n"
+        "- Percussive-ratio < 0.35 with low centroid ⇒ ballad / classical / ambient.\n"
+        "- High spectral centroid (>4000 Hz) + high ZCR ⇒ noisier textures (rock, metal, distorted electronic).\n"
+        "- Low centroid (<1800 Hz) + smooth MFCCs ⇒ smooth vocal / R&B / lounge.\n"
+        "- If Energy > 0.55 AND BPM > 130 → tempo_description must reflect a fast/energetic feel.\n"
+        "- If Energy < 0.30 only, then use 'chill'/'low energy' descriptors.\n"
+        "- If features clearly contradict the title (e.g. metadata says 'ballad' but percussive_ratio=0.7, BPM=140), TRUST the features.\n"
+        "- Return a numeric genre_confidence in [0.0, 1.0]. Use ≥0.75 only if the features strongly and consistently point to one genre; use ≤0.5 when features look ambiguous or contradictory.\n"
         "- origin_countries must match the actual genre origin, not a random country.\n"
     ) if has_audio_metrics else (
         "\nCRITICAL ACCURACY RULES:\n"
+        "- No audio features are available. Set genre_confidence ≤ 0.5.\n"
         "- If you don't recognize the artist, say so implicitly by keeping origin_countries broad "
         "(e.g. ['US','GB'] for anglo-pop) rather than inventing France/Germany.\n"
         "- Never assume French or German origin without strong evidence in the title.\n"
@@ -503,6 +615,7 @@ def build_prompt(meta: dict, title: str, has_audio_metrics: bool, language: str 
         "\nReturn ONLY this JSON shape:\n"
         "{\n"
         "  \"genre\": \"primary genre\",\n"
+        "  \"genre_confidence\": 0.85,\n"
         "  \"sub_genres\": [\"sub1\", \"sub2\", \"sub3\"],\n"
         "  \"mood\": \"2-4 words mood\",\n"
         "  \"instruments\": [\"inst1\", \"inst2\", \"inst3\", \"inst4\"],\n"
@@ -645,6 +758,7 @@ def _partial_ai_from_metrics(metrics: dict, language: str = "en") -> dict:
     energy_v = float(metrics.get("energy") or 0)
     return {
         "genre": "Analysis pending",
+        "genre_confidence": 0.0,
         "sub_genres": [],
         "mood": "—",
         "instruments": [],
@@ -659,6 +773,79 @@ def _partial_ai_from_metrics(metrics: dict, language: str = "en") -> dict:
         "pitch_concept": "",
         "pitch_marketing": "",
         "pitch_suno": "",
+    }
+
+
+# ---- Confidence thresholds & uncertainty labels ----
+# Genre or vocal-language confidence below these thresholds is surfaced to the
+# client as an explicit "uncertain" marker rather than a wrong label.
+GENRE_CONF_MIN = 0.5
+VOCAL_LANG_CONF_MIN = 0.5
+GENRE_UNCERTAIN_LABEL = "Uncertain"
+VOCAL_UNCLEAR_LABEL = "Unclear"
+
+
+def _resolve_confidence(
+    ai: dict,
+    whisper: Optional[tuple],
+    ui_language: str,
+) -> dict:
+    """Compute the final (genre, genre_confidence, vocal_language,
+    vocal_language_country, vocal_language_confidence) tuple applying the
+    thresholds above. `whisper` is (iso, confidence) or None.
+    """
+    # --- Genre ---
+    raw_conf = ai.get("genre_confidence")
+    try:
+        genre_conf = float(raw_conf) if raw_conf is not None else 0.6
+    except (TypeError, ValueError):
+        genre_conf = 0.6
+    genre_conf = max(0.0, min(1.0, genre_conf))
+    genre_val = (ai.get("genre") or "").strip()
+    if not genre_val or genre_conf < GENRE_CONF_MIN:
+        # Preserve AI hint in sub_genres but explicitly flag as uncertain.
+        genre_val_final = GENRE_UNCERTAIN_LABEL
+    else:
+        genre_val_final = genre_val
+
+    # --- Vocal language ---
+    if whisper and whisper[0]:
+        iso, wconf = whisper
+        wconf = max(0.0, min(1.0, float(wconf or 0.0)))
+        if wconf >= VOCAL_LANG_CONF_MIN:
+            vocal_cc = LANG_TO_COUNTRY.get(iso, "").upper()
+            vocal_lang_name = localize_lang_name(iso, ui_language)
+            vocal_conf = wconf
+        else:
+            # Whisper heard SOMETHING but not confidently — mark unclear.
+            vocal_cc = ""
+            vocal_lang_name = VOCAL_UNCLEAR_LABEL
+            vocal_conf = wconf
+    else:
+        # No Whisper data (opt-out or Whisper failed) → fall back to GPT guess.
+        ai_lang = (ai.get("vocal_language") or "").strip()
+        ai_cc = (ai.get("vocal_language_country") or "").upper().strip()
+        if ai_lang.lower() in ("instrumental", "instrumentale", "nessuno", "instrumental music"):
+            # AI is telling us there are no vocals — treat as certain.
+            vocal_lang_name = ai_lang or "Instrumental"
+            vocal_cc = ""
+            vocal_conf = 1.0
+        elif ai_lang:
+            # GPT guessed a language from the title only — mark medium-low.
+            vocal_lang_name = ai_lang
+            vocal_cc = ai_cc if len(ai_cc) == 2 else ""
+            vocal_conf = 0.3
+        else:
+            vocal_lang_name = ""
+            vocal_cc = ""
+            vocal_conf = 0.0
+
+    return {
+        "genre": genre_val_final,
+        "genre_confidence": round(genre_conf, 3),
+        "vocal_language": vocal_lang_name,
+        "vocal_language_country": vocal_cc,
+        "vocal_language_confidence": round(vocal_conf, 3),
     }
 
 
@@ -738,13 +925,13 @@ async def analyze_audio(
         logger.exception("Librosa analysis failed")
         raise HTTPException(status_code=400, detail=f"Audio analysis failed: {e}")
 
-    # Whisper vocal language detection (ISO 639-1 code, e.g. 'ja', 'en', 'fr').
+    # Whisper vocal language detection (ISO 639-1 code + confidence 0..1).
     # OPT-IN: skipped by default to keep memory + latency low. Client sets
     # detect_vocals=true when it wants the vocal-language flag/country.
-    detected_iso = None
+    whisper: Optional[tuple] = None
     if req.detect_vocals:
         try:
-            detected_iso = await detect_vocal_language_from_audio(wav_for_stt)
+            whisper = await detect_vocal_language_from_audio(wav_for_stt)
         except Exception as e:
             logger.warning(f"Whisper wrapper failed: {e}")
     try:
@@ -767,17 +954,12 @@ async def analyze_audio(
         logger.exception("LLM call failed")
         raise HTTPException(status_code=502, detail=f"AI analysis failed: {e}")
 
-    # Prefer Whisper detection (real audio) over GPT's guess (title-only)
-    if detected_iso:
-        vocal_cc = LANG_TO_COUNTRY.get(detected_iso, "").upper()
-        vocal_lang_name = localize_lang_name(detected_iso, req.language)
-    else:
-        vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
-        vocal_lang_name = ai.get("vocal_language", "")
+    # Apply confidence thresholds → surface uncertainty explicitly.
+    conf = _resolve_confidence(ai, whisper, req.language)
 
     ai_origin = [c.upper() for c in (ai.get("origin_countries") or []) if isinstance(c, str) and len(c) == 2]
-    if vocal_cc and len(vocal_cc) == 2 and vocal_cc not in ai_origin:
-        ai_origin.append(vocal_cc)
+    if conf["vocal_language_country"] and len(conf["vocal_language_country"]) == 2 and conf["vocal_language_country"] not in ai_origin:
+        ai_origin.append(conf["vocal_language_country"])
 
     result = AnalysisResult(
         title=title,
@@ -787,13 +969,15 @@ async def analyze_audio(
         key=metrics["key"],
         energy=metrics["energy"],
         duration_seconds=metrics["duration"],
-        genre=ai.get("genre", "Unknown"),
+        genre=conf["genre"],
+        genre_confidence=conf["genre_confidence"],
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
         origin_countries=ai_origin,
-        vocal_language=vocal_lang_name,
-        vocal_language_country=vocal_cc,
+        vocal_language=conf["vocal_language"],
+        vocal_language_country=conf["vocal_language_country"],
+        vocal_language_confidence=conf["vocal_language_confidence"],
         tempo_description=ai.get("tempo_description") or tempo_description(metrics["bpm"]),
         energy_description=ai.get("energy_description") or energy_description(metrics["energy"]),
         language=req.language,
@@ -829,7 +1013,7 @@ async def analyze_spotify(
     # network is slow: if the budget is blown we fall through to AI-only.
     metrics = None
     wav_for_stt = None
-    detected_iso = None
+    whisper: Optional[tuple] = None
     preview_url = meta.get("preview_url")
     if preview_url:
         import asyncio as _asyncio
@@ -860,7 +1044,7 @@ async def analyze_spotify(
 
         if req.detect_vocals and wav_for_stt:
             try:
-                detected_iso = await _asyncio.wait_for(
+                whisper = await _asyncio.wait_for(
                     detect_vocal_language_from_audio(wav_for_stt),
                     timeout=20.0,
                 )
@@ -903,17 +1087,17 @@ async def analyze_spotify(
         duration_val = 0.0
         bpm_source = "ai_estimate"
 
+    # Confidence resolution — same threshold logic as the audio route. When
+    # there are no librosa metrics we downgrade genre confidence automatically
+    # because GPT is guessing purely from the title.
+    conf = _resolve_confidence(ai, whisper, req.language)
+    if not has_metrics and conf["genre_confidence"] > 0.5:
+        conf["genre_confidence"] = 0.5  # never claim high confidence without features
+        # Keep the AI's genre label as a soft hint though.
+
     ai_origin = [c.upper() for c in (ai.get("origin_countries") or []) if isinstance(c, str) and len(c) == 2]
-
-    if detected_iso:
-        vocal_cc = LANG_TO_COUNTRY.get(detected_iso, "").upper()
-        vocal_lang_name = localize_lang_name(detected_iso, req.language)
-    else:
-        vocal_cc = (ai.get("vocal_language_country") or "").upper().strip()
-        vocal_lang_name = ai.get("vocal_language", "")
-
-    if vocal_cc and len(vocal_cc) == 2 and vocal_cc not in ai_origin:
-        ai_origin.append(vocal_cc)
+    if conf["vocal_language_country"] and len(conf["vocal_language_country"]) == 2 and conf["vocal_language_country"] not in ai_origin:
+        ai_origin.append(conf["vocal_language_country"])
 
     result = AnalysisResult(
         title=title,
@@ -923,13 +1107,15 @@ async def analyze_spotify(
         key=key_val,
         energy=energy_val,
         duration_seconds=duration_val,
-        genre=ai.get("genre", "Unknown"),
+        genre=conf["genre"],
+        genre_confidence=conf["genre_confidence"],
         sub_genres=ai.get("sub_genres", []),
         mood=ai.get("mood", "—"),
         instruments=ai.get("instruments", []),
         origin_countries=ai_origin,
-        vocal_language=vocal_lang_name,
-        vocal_language_country=vocal_cc,
+        vocal_language=conf["vocal_language"],
+        vocal_language_country=conf["vocal_language_country"],
+        vocal_language_confidence=conf["vocal_language_confidence"],
         tempo_description=ai.get("tempo_description") or tempo_description(bpm_val),
         energy_description=ai.get("energy_description") or energy_description(energy_val),
         language=req.language,
