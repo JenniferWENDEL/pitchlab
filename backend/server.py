@@ -55,8 +55,8 @@ EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY")
 # Absolute max size for the base64-encoded audio payload in the request body.
 # 20 MB of base64 decodes to ~15 MB of raw audio — enough for a full song at
 # reasonable bitrate but blocks abusive large uploads.
-MAX_BASE64_BYTES = 20 * 1024 * 1024  # 20 MB encoded
-MAX_DECODED_BYTES = 15 * 1024 * 1024  # 15 MB decoded
+MAX_BASE64_BYTES = 8 * 1024 * 1024   # 8 MB encoded (base64)
+MAX_DECODED_BYTES = 6 * 1024 * 1024  # 6 MB decoded (raw audio)
 
 # Rate limiting: keyed by X-Device-Id header when present (per-device quota,
 # fair for legitimate users), falling back to client IP for anonymous callers.
@@ -241,11 +241,12 @@ def analyze_audio_bytes(audio_bytes: bytes, filename: str) -> tuple[dict, str]:
         wav_path = tmp_path + ".pcm.wav"
         try:
             import subprocess
-            # Downsample to 16 kHz mono directly — matches librosa target rate,
-            # avoids resampling in Python and roughly halves the memory of the
-            # decoded numpy array vs the previous 22.05 kHz path.
+            # `-t 25` caps the DECODED duration to 25 seconds — matching the
+            # librosa `duration=25.0` window we analyze downstream. This
+            # short-circuits full-song decode for any long input, cutting
+            # ffmpeg CPU/RAM by an order of magnitude on real MP3s.
             subprocess.run(
-                [_ffmpeg_bin, "-y", "-i", tmp_path, "-ac", "1", "-ar", "16000", wav_path],
+                [_ffmpeg_bin, "-y", "-i", tmp_path, "-t", "25", "-ac", "1", "-ar", "16000", wav_path],
                 check=True,
                 capture_output=True,
                 timeout=30,
@@ -679,7 +680,7 @@ async def analyze_audio(
 
     # SEC-001: hard cap on encoded payload size BEFORE any decode/AI work.
     if len(req.audio_base64) > MAX_BASE64_BYTES:
-        raise HTTPException(status_code=413, detail="Audio payload too large (max 20MB)")
+        raise HTTPException(status_code=413, detail="Audio payload too large (max 8MB)")
 
     try:
         audio_bytes = base64.b64decode(req.audio_base64)
@@ -689,16 +690,53 @@ async def analyze_audio(
     if len(audio_bytes) < 1000:
         raise HTTPException(status_code=400, detail="Audio too small")
     if len(audio_bytes) > MAX_DECODED_BYTES:
-        raise HTTPException(status_code=413, detail="Decoded audio too large (max 15MB)")
+        raise HTTPException(status_code=413, detail="Decoded audio too large (max 6MB)")
+
+    # Librosa/ffmpeg pipeline runs in a worker thread with a hard 35 s
+    # deadline so a slow decode NEVER holds the event loop long enough for
+    # the reverse-proxy to kill us (Cloudflare ~100 s edge timeout). On
+    # deadline miss we ship a shell partial response instead of a 5xx.
+    source = "microphone" if "record" in req.filename.lower() else "upload"
+    title = Path(req.filename).stem or "Untitled Track"
 
     try:
-        metrics, wav_for_stt = analyze_audio_bytes(audio_bytes, req.filename)
+        metrics, wav_for_stt = await asyncio.wait_for(
+            asyncio.to_thread(analyze_audio_bytes, audio_bytes, req.filename),
+            timeout=35.0,
+        )
+    except asyncio.TimeoutError:
+        logger.warning("analyze_audio_bytes exceeded 35s — returning partial shell result")
+        empty_metrics = {"bpm": 0.0, "key": "—", "energy": 0.0, "duration": 0.0}
+        fb = _partial_ai_from_metrics(empty_metrics, language=req.language)
+        shell = AnalysisResult(
+            title=title,
+            source=source,
+            bpm=0.0,
+            bpm_source="timeout",
+            key="—",
+            energy=0.0,
+            duration_seconds=0.0,
+            genre=fb["genre"],
+            sub_genres=[],
+            mood="—",
+            instruments=[],
+            origin_countries=[],
+            vocal_language="",
+            vocal_language_country="",
+            tempo_description=fb["tempo_description"],
+            energy_description=fb["energy_description"],
+            language=req.language,
+            device_id=device_id,
+            pitch_concept="",
+            pitch_marketing="",
+            pitch_suno="",
+            summary="Audio analysis took too long. Please try a shorter clip or a different file.",
+        )
+        await db.analyses.insert_one(shell.model_dump())
+        return shell
     except Exception as e:
         logger.exception("Librosa analysis failed")
         raise HTTPException(status_code=400, detail=f"Audio analysis failed: {e}")
-
-    source = "microphone" if "record" in req.filename.lower() else "upload"
-    title = Path(req.filename).stem or "Untitled Track"
 
     # Whisper vocal language detection (ISO 639-1 code, e.g. 'ja', 'en', 'fr').
     # OPT-IN: skipped by default to keep memory + latency low. Client sets
