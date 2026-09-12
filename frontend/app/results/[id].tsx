@@ -74,6 +74,7 @@ export default function ResultsScreen() {
   const { t } = useT();
   const [data, setData] = useState<Result | null>(null);
   const [tab, setTab] = useState<"concept" | "marketing" | "suno">("concept");
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -107,7 +108,6 @@ export default function ResultsScreen() {
     } catch {}
   };
 
-  const [copied, setCopied] = useState(false);
   const copyPitch = async () => {
     try {
       if (_Clipboard && typeof _Clipboard.setStringAsync === "function") {
