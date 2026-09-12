@@ -14,11 +14,22 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeInDown, FadeIn } from "react-native-reanimated";
-import * as Clipboard from "expo-clipboard";
 import { colors, radius, spacing, BACKEND_URL } from "../../src/theme";
 import { useT } from "../../src/i18n";
 import { getDeviceId } from "../../src/lib/device";
 import { apiFetch } from "../../src/lib/api";
+
+// Load expo-clipboard defensively. On older TestFlight builds the native
+// module may not be linked yet — a static `import * as Clipboard from
+// "expo-clipboard"` would crash the whole screen on mount. This lazy
+// wrapper falls back to the native Share sheet when Clipboard is missing.
+let _Clipboard: { setStringAsync?: (s: string) => Promise<any> } | null = null;
+try {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  _Clipboard = require("expo-clipboard");
+} catch {
+  _Clipboard = null;
+}
 
 type Result = {
   id: string;
@@ -99,10 +110,18 @@ export default function ResultsScreen() {
   const [copied, setCopied] = useState(false);
   const copyPitch = async () => {
     try {
-      await Clipboard.setStringAsync(pitchText || "");
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1600);
-    } catch {}
+      if (_Clipboard && typeof _Clipboard.setStringAsync === "function") {
+        await _Clipboard.setStringAsync(pitchText || "");
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1600);
+        return;
+      }
+      // Fallback: no clipboard module available in this build — share the
+      // text so the user can paste it wherever they want.
+      await sharePitch();
+    } catch {
+      try { await sharePitch(); } catch {}
+    }
   };
 
   return (
