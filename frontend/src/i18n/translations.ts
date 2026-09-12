@@ -109,8 +109,12 @@ const en: Dict = {
   "results.stat.mood": "MOOD",
   "results.tab.concept": "CONCEPT",
   "results.tab.marketing": "MARKETING",
-  "results.tab.suno": "SUNO/UDIO",
+  "results.tab.suno": "AI PROMPT",
   "results.share": "SHARE",
+  "results.copy": "COPY",
+  "results.copied": "COPIED ✓",
+  "results.flag.style": "STYLE",
+  "results.flag.vocals": "VOCALS",
   "results.new": "NEW ANALYSIS",
 
   // History
@@ -260,7 +264,7 @@ const fr: Dict = {
   "results.bpm.source.librosa": "BPM MESURÉ", "results.bpm.source.ai": "BPM IA",
   "results.section.subgenres": "SOUS-GENRES", "results.section.instruments": "INSTRUMENTS DÉTECTÉS", "results.section.origin": "PAYS D’ORIGINE", "results.section.pitch": "AI PITCH STUDIO",
   "results.stat.key": "TONALITÉ", "results.stat.energy": "ÉNERGIE", "results.stat.mood": "AMBIANCE",
-  "results.share": "PARTAGER", "results.new": "NOUVELLE ANALYSE",
+  "results.share": "PARTAGER", "results.copy": "COPIER", "results.copied": "COPIÉ ✓", "results.flag.style": "STYLE", "results.flag.vocals": "VOIX", "results.tab.suno": "PROMPT IA", "results.new": "NOUVELLE ANALYSE",
   "history.title": "HISTORIQUE", "history.empty.title": "Aucune analyse", "history.empty.sub": "Tes tracks analysées apparaîtront ici.",
   "paywall.title": "PITCHLAB PRO", "paywall.hero.title": "Débloque\ntout PitchLab",
   "paywall.hero.sub": "Analyses illimitées, pitch IA complet, historique illimité, toutes les futures features.",

@@ -14,6 +14,7 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Animated, { FadeInDown, FadeIn } from "react-native-reanimated";
+import * as Clipboard from "expo-clipboard";
 import { colors, radius, spacing, BACKEND_URL } from "../../src/theme";
 import { useT } from "../../src/i18n";
 import { getDeviceId } from "../../src/lib/device";
@@ -92,6 +93,15 @@ export default function ResultsScreen() {
       await Share.share({
         message: `${data.title} — ${data.bpm} BPM · ${data.key} · ${data.genre}\n\n${pitchText}`,
       });
+    } catch {}
+  };
+
+  const [copied, setCopied] = useState(false);
+  const copyPitch = async () => {
+    try {
+      await Clipboard.setStringAsync(pitchText || "");
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1600);
     } catch {}
   };
 
@@ -179,31 +189,41 @@ export default function ResultsScreen() {
           </Animated.View>
         )}
 
-        {/* Origin countries (flags only) */}
-        {data.origin_countries && data.origin_countries.length > 0 && (
-          <Animated.View entering={FadeInDown.delay(220)} style={styles.section}>
-            <Text style={styles.sectionLabel}>{t("results.section.origin")}</Text>
-            <View style={styles.flagRow} testID="origin-flags">
-              {data.origin_countries.map((code, i) => {
-                const isVocal = data.vocal_language_country && code === data.vocal_language_country;
-                return (
+        {/* Style + Vocals flags (max 2, labeled) */}
+        {(() => {
+          // Style flag = first origin country that isn't the vocal-language country
+          const origins = data.origin_countries || [];
+          const vocalCC = (data.vocal_language_country || "").toUpperCase();
+          const styleCC =
+            origins.find((c) => (c || "").toUpperCase() !== vocalCC) ||
+            origins[0] ||
+            "";
+          const flags: { label: string; code: string; icon: "musical-notes" | "mic" }[] = [];
+          if (styleCC) flags.push({ label: t("results.flag.style"), code: styleCC.toUpperCase(), icon: "musical-notes" });
+          if (vocalCC && vocalCC.length === 2)
+            flags.push({ label: t("results.flag.vocals"), code: vocalCC, icon: "mic" });
+          if (flags.length === 0) return null;
+          return (
+            <Animated.View entering={FadeInDown.delay(220)} style={styles.section}>
+              <Text style={styles.sectionLabel}>{t("results.section.origin")}</Text>
+              <View style={styles.flagRow} testID="origin-flags">
+                {flags.map((f) => (
                   <View
-                    key={`${code}-${i}`}
-                    style={[styles.flagCell, isVocal && styles.flagCellVocal]}
-                    testID={`flag-${code}`}
+                    key={`${f.label}-${f.code}`}
+                    style={styles.flagCard}
+                    testID={`flag-${f.code}`}
                   >
-                    <Text style={styles.flagEmoji}>{codeToFlag(code)}</Text>
-                    {isVocal && (
-                      <View style={styles.micDot}>
-                        <Ionicons name="mic" size={9} color="#0A0A0A" />
-                      </View>
-                    )}
+                    <Text style={styles.flagEmojiLarge}>{codeToFlag(f.code)}</Text>
+                    <View style={styles.flagMeta}>
+                      <Ionicons name={f.icon} size={10} color={colors.secondary} />
+                      <Text style={styles.flagLabel}>{f.label}</Text>
+                    </View>
                   </View>
-                );
-              })}
-            </View>
-          </Animated.View>
-        )}
+                ))}
+              </View>
+            </Animated.View>
+          );
+        })()}
 
         {/* Summary */}
         {!!data.summary && (
@@ -236,10 +256,24 @@ export default function ResultsScreen() {
 
           <View style={styles.pitchCard} testID="pitch-content">
             <Text style={styles.pitchText}>{pitchText}</Text>
-            <TouchableOpacity onPress={sharePitch} style={styles.copyBtn} testID="copy-pitch-btn">
-              <Ionicons name="share-social-outline" size={14} color={colors.secondary} />
-              <Text style={styles.copyText}>{t("results.share")}</Text>
-            </TouchableOpacity>
+            <View style={styles.pitchActionsRow}>
+              {tab === "suno" && (
+                <TouchableOpacity onPress={copyPitch} style={styles.copyBtn} testID="copy-ai-prompt-btn">
+                  <Ionicons
+                    name={copied ? "checkmark" : "copy-outline"}
+                    size={14}
+                    color={copied ? "#10B981" : colors.secondary}
+                  />
+                  <Text style={[styles.copyText, copied && { color: "#10B981" }]}>
+                    {copied ? t("results.copied") : t("results.copy")}
+                  </Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity onPress={sharePitch} style={styles.copyBtn} testID="share-pitch-btn">
+                <Ionicons name="share-social-outline" size={14} color={colors.secondary} />
+                <Text style={styles.copyText}>{t("results.share")}</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </Animated.View>
 
@@ -363,7 +397,7 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   chipText: { color: colors.primary, fontSize: 12, fontWeight: "600" },
-  flagRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  flagRow: { flexDirection: "row", flexWrap: "wrap", gap: 12 },
   flagCell: {
     width: 56,
     height: 56,
@@ -380,6 +414,30 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(168,85,247,0.10)",
   },
   flagEmoji: { fontSize: 32, lineHeight: 40 },
+  flagCard: {
+    minWidth: 96,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    borderRadius: radius.md,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: "rgba(244,114,182,0.3)",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  flagEmojiLarge: { fontSize: 40, lineHeight: 48 },
+  flagMeta: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  flagLabel: {
+    color: colors.secondary,
+    fontSize: 10,
+    fontWeight: "700",
+    letterSpacing: 1.2,
+  },
   micDot: {
     position: "absolute",
     bottom: -4,
@@ -430,14 +488,18 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
-    alignSelf: "flex-start",
     backgroundColor: "rgba(34,211,238,0.1)",
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    marginTop: spacing.md,
   },
   copyText: { color: colors.secondary, fontSize: 11, letterSpacing: 1.5, fontWeight: "700" },
+  pitchActionsRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+    marginTop: spacing.md,
+  },
   newBtn: {
     flexDirection: "row",
     alignItems: "center",
