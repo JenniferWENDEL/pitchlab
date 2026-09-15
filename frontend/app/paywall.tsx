@@ -107,7 +107,6 @@ export default function Paywall() {
         t("paywall.perk.cancelAnytime"),
       ],
       ctaText: t("paywall.cta.monthly"),
-      trialFooter: t("paywall.trial.footer", { price: monthlyPrice }),
     },
     // YEARLY — MOST PROMINENT (highlight = purple accent + subline + savings)
     {

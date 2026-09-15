@@ -10,7 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "12",
+      "buildNumber": "13",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro",
         "ITSAppUsesNonExemptEncryption": false
