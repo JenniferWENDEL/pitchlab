@@ -38,7 +38,13 @@ type Offer = {
   period: string;
   perks: string[];
   badge?: string;
-  highlight?: boolean;
+  trialBadge?: string;   // top-left trial pill (Monthly only)
+  highlight?: boolean;   // primary visual accent (Yearly)
+  secondary?: boolean;   // dimmed / smaller (Lifetime)
+  ctaText: string;
+  subline?: string;      // "Only $1.67/month"
+  savings?: string;      // "Save 44% vs monthly"
+  trialFooter?: string;  // "Then $2.99/month. Cancel anytime."
 };
 
 const IS_IOS = Platform.OS === "ios";
@@ -80,45 +86,61 @@ export default function Paywall() {
     return p?.displayPrice || p?.localizedPrice || p?.price || "";
   };
 
+  // Dynamic StoreKit prices when available, hardcoded fallbacks otherwise.
+  const monthlyPrice = priceOf(PRODUCT_IDS.monthly) || "$2.99";
+  const yearlyPrice = priceOf(PRODUCT_IDS.yearly) || "$19.99";
+  const lifetimePrice = priceOf(PRODUCT_IDS.lifetime) || "$59.99";
+
   const OFFERS: Offer[] = [
+    // MONTHLY — attractive because of the 3-day free trial pill
     {
       id: PRODUCT_IDS.monthly,
       title: t("paywall.plan.monthly"),
-      price: priceOf(PRODUCT_IDS.monthly) || "$1.95",
+      price: monthlyPrice,
       period: t("paywall.period.month"),
-      badge: t("paywall.badge.popular"),
+      trialBadge: t("paywall.trial.badge"),
       perks: [
         t("paywall.perk.unlimited"),
         t("paywall.perk.real"),
         t("paywall.perk.aiPitch"),
         t("paywall.perk.history"),
       ],
+      ctaText: t("paywall.cta.monthly"),
+      trialFooter: t("paywall.trial.footer", { price: monthlyPrice }),
     },
+    // YEARLY — MOST PROMINENT (highlight = purple accent + subline + savings)
     {
       id: PRODUCT_IDS.yearly,
       title: t("paywall.plan.yearly"),
-      price: priceOf(PRODUCT_IDS.yearly) || "$19.95",
+      price: yearlyPrice,
       period: t("paywall.period.year"),
+      badge: t("paywall.badge.bestValue"),
+      highlight: true,
+      subline: t("paywall.yearly.subline", { price: "$1.67" }),
+      savings: t("paywall.yearly.savings"),
       perks: [
         t("paywall.perk.everything"),
-        t("paywall.perk.saveVs"),
-        t("paywall.perk.future"),
-        t("paywall.perk.priority"),
+        t("paywall.perk.bestPrice"),
+        t("paywall.perk.fullYear"),
+        t("paywall.perk.cancelAnytime"),
       ],
+      ctaText: t("paywall.cta.yearly"),
     },
+    // LIFETIME — premium but visually secondary to Yearly
     {
       id: PRODUCT_IDS.lifetime,
       title: t("paywall.plan.lifetime"),
-      price: priceOf(PRODUCT_IDS.lifetime) || "$99.95",
+      price: lifetimePrice,
       period: t("paywall.period.forever"),
-      badge: t("paywall.badge.best"),
-      highlight: true,
+      badge: t("paywall.badge.oneTime"),
+      secondary: true,
       perks: [
-        t("paywall.perk.everything"),
+        t("paywall.perk.everythingYearly"),
         t("paywall.perk.oneTime"),
-        t("paywall.perk.future"),
-        t("paywall.perk.priority"),
+        t("paywall.perk.lifetime"),
+        t("paywall.perk.noRecurring"),
       ],
+      ctaText: t("paywall.cta.lifetime"),
     },
   ];
 
@@ -199,48 +221,66 @@ export default function Paywall() {
           <Text style={styles.heroSub}>{t("paywall.hero.sub")}</Text>
         </View>
 
-        {OFFERS.map((o) => (
-          <TouchableOpacity
-            key={o.id}
-            testID={`offer-${o.id.split(".").pop()}`}
-            activeOpacity={0.85}
-            disabled={busy !== null}
-            onPress={() => purchase(o)}
-            style={[
-              styles.card,
-              o.highlight && styles.cardHighlight,
-              busy === o.id && { opacity: 0.6 },
-            ]}
-          >
-            {o.badge && (
-              <View style={[styles.badge, { backgroundColor: o.highlight ? colors.primary : colors.secondary }]}>
-                <Text style={styles.badgeText}>{o.badge}</Text>
-              </View>
-            )}
-            <View style={styles.cardHead}>
-              <Text style={styles.planName}>{o.title}</Text>
-              <View style={styles.priceRow}>
-                <Text style={styles.price}>{o.price}</Text>
-                <Text style={styles.period}>{o.period}</Text>
-              </View>
-            </View>
-            <View style={styles.perks}>
-              {o.perks.map((p, i) => (
-                <View key={i} style={styles.perkRow}>
-                  <Ionicons name="checkmark-circle" size={16} color={o.highlight ? colors.primary : colors.secondary} />
-                  <Text style={styles.perkText}>{p}</Text>
+        {OFFERS.map((o) => {
+          const accent = o.highlight ? colors.primary : colors.secondary;
+          return (
+            <TouchableOpacity
+              key={o.id}
+              testID={`offer-${o.id.split(".").pop()}`}
+              activeOpacity={0.85}
+              disabled={busy !== null}
+              onPress={() => purchase(o)}
+              style={[
+                styles.card,
+                o.highlight && styles.cardHighlight,
+                o.secondary && styles.cardSecondary,
+                busy === o.id && { opacity: 0.6 },
+              ]}
+            >
+              {o.trialBadge && (
+                <View style={styles.trialPill} testID={`trial-badge-${o.id.split(".").pop()}`}>
+                  <Ionicons name="gift-outline" size={11} color="#22D3EE" />
+                  <Text style={styles.trialPillText}>{o.trialBadge}</Text>
                 </View>
-              ))}
-            </View>
-            <View style={[styles.cta, { backgroundColor: o.highlight ? colors.primary : colors.secondary }]}>
-              {busy === o.id ? (
-                <ActivityIndicator color="#0A0A0A" />
-              ) : (
-                <Text style={styles.ctaText}>{t("paywall.cta")}</Text>
               )}
-            </View>
-          </TouchableOpacity>
-        ))}
+              {o.badge && (
+                <View style={[styles.badge, { backgroundColor: accent }]}>
+                  <Text style={styles.badgeText}>{o.badge}</Text>
+                </View>
+              )}
+              <View style={styles.cardHead}>
+                <Text style={[styles.planName, o.highlight && { color: colors.primary }]}>{o.title}</Text>
+                <View style={styles.priceRow}>
+                  <Text style={[styles.price, o.secondary && styles.priceSecondary]}>{o.price}</Text>
+                  <Text style={styles.period}>{o.period}</Text>
+                </View>
+                {o.subline && <Text style={styles.subline}>{o.subline}</Text>}
+                {o.savings && (
+                  <View style={styles.savingsPill}>
+                    <Ionicons name="trending-down" size={11} color="#10B981" />
+                    <Text style={styles.savingsText}>{o.savings}</Text>
+                  </View>
+                )}
+              </View>
+              <View style={styles.perks}>
+                {o.perks.map((p, i) => (
+                  <View key={i} style={styles.perkRow}>
+                    <Ionicons name="checkmark-circle" size={16} color={accent} />
+                    <Text style={styles.perkText}>{p}</Text>
+                  </View>
+                ))}
+              </View>
+              <View style={[styles.cta, { backgroundColor: accent }]}>
+                {busy === o.id ? (
+                  <ActivityIndicator color="#0A0A0A" />
+                ) : (
+                  <Text style={styles.ctaText}>{o.ctaText}</Text>
+                )}
+              </View>
+              {o.trialFooter && <Text style={styles.trialFooter}>{o.trialFooter}</Text>}
+            </TouchableOpacity>
+          );
+        })}
 
         {/* Single discreet Restore Purchases button */}
         <TouchableOpacity
@@ -303,14 +343,47 @@ const styles = StyleSheet.create({
   heroTitle: { color: colors.text, fontSize: 30, fontWeight: "900", textAlign: "center", lineHeight: 34, letterSpacing: -1 },
   heroSub: { color: colors.textDim, fontSize: 14, textAlign: "center", marginTop: spacing.md, maxWidth: 340, lineHeight: 20 },
   card: { backgroundColor: colors.card, borderRadius: radius.xl, borderWidth: 1, borderColor: colors.border, padding: spacing.lg, marginBottom: spacing.md },
-  cardHighlight: { borderColor: "rgba(168,85,247,0.5)" },
+  cardHighlight: { borderColor: "rgba(168,85,247,0.55)", borderWidth: 2, backgroundColor: "rgba(168,85,247,0.06)" },
+  cardSecondary: { opacity: 0.88 },
+  trialPill: {
+    position: "absolute",
+    top: -12,
+    left: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "rgba(34,211,238,0.15)",
+    borderWidth: 1,
+    borderColor: "rgba(34,211,238,0.5)",
+  },
+  trialPillText: { color: "#22D3EE", fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
   badge: { position: "absolute", top: -10, right: 20, paddingHorizontal: 12, paddingVertical: 4, borderRadius: 999 },
   badgeText: { color: "#0A0A0A", fontSize: 10, fontWeight: "900", letterSpacing: 1.5 },
   cardHead: { marginBottom: spacing.md },
   planName: { color: colors.textDim, fontSize: 11, letterSpacing: 3, fontWeight: "700" },
   priceRow: { flexDirection: "row", alignItems: "flex-end", marginTop: 6, gap: 6 },
   price: { color: colors.text, fontSize: 36, fontWeight: "900", letterSpacing: -1 },
+  priceSecondary: { fontSize: 30 },
   period: { color: colors.textDim, fontSize: 13, marginBottom: 8 },
+  subline: { color: colors.textDim, fontSize: 12, marginTop: 4 },
+  savingsPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: 4,
+    marginTop: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: "rgba(16,185,129,0.12)",
+    borderWidth: 1,
+    borderColor: "rgba(16,185,129,0.35)",
+  },
+  savingsText: { color: "#10B981", fontSize: 10, fontWeight: "700", letterSpacing: 1 },
+  trialFooter: { color: colors.textMuted, fontSize: 11, textAlign: "center", marginTop: 10 },
   perks: { gap: 8, marginBottom: spacing.md },
   perkRow: { flexDirection: "row", alignItems: "center", gap: 8 },
   perkText: { color: colors.text, fontSize: 13, flex: 1 },
