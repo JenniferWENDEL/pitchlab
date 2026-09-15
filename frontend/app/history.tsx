@@ -7,6 +7,7 @@ import {
   FlatList,
   RefreshControl,
   Platform,
+  Alert,
 } from "react-native";
 import { useFocusEffect, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -34,6 +35,7 @@ export default function History() {
   const { t } = useT();
   const [items, setItems] = useState<Item[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [clearing, setClearing] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -51,6 +53,55 @@ export default function History() {
     }, [load])
   );
 
+  const deleteOne = useCallback(async (id: string) => {
+    // Optimistic UI update — snap the row out immediately, roll back on error.
+    const prev = items;
+    setItems((cur) => cur.filter((x) => x.id !== id));
+    try {
+      const device_id = await getDeviceId();
+      const r = await apiFetch(
+        `/api/analysis/${encodeURIComponent(id)}?device_id=${encodeURIComponent(device_id)}`,
+        { method: "DELETE" }
+      );
+      if (!r.ok) throw new Error(String(r.status));
+    } catch {
+      setItems(prev);
+    }
+  }, [items]);
+
+  const clearAll = useCallback(async () => {
+    if (clearing || items.length === 0) return;
+    Alert.alert(
+      t("history.confirm.title"),
+      t("history.confirm.message"),
+      [
+        { text: t("history.confirm.cancel"), style: "cancel" },
+        {
+          text: t("history.confirm.ok"),
+          style: "destructive",
+          onPress: async () => {
+            const prev = items;
+            setClearing(true);
+            setItems([]); // optimistic
+            try {
+              const device_id = await getDeviceId();
+              const r = await apiFetch(
+                `/api/history?device_id=${encodeURIComponent(device_id)}`,
+                { method: "DELETE" }
+              );
+              if (!r.ok) throw new Error(String(r.status));
+            } catch {
+              setItems(prev);
+            } finally {
+              setClearing(false);
+            }
+          },
+        },
+      ],
+      { cancelable: true }
+    );
+  }, [items, clearing, t]);
+
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
       <View style={styles.header}>
@@ -62,7 +113,21 @@ export default function History() {
           <Ionicons name="chevron-back" size={22} color={colors.text} />
         </TouchableOpacity>
         <Text style={styles.title}>{t("history.title")}</Text>
-        <View style={styles.iconBtn} />
+        {items.length > 0 ? (
+          <TouchableOpacity
+            testID="clear-all-btn"
+            onPress={clearAll}
+            disabled={clearing}
+            style={[styles.clearBtn, clearing && { opacity: 0.5 }]}
+            accessibilityRole="button"
+            accessibilityLabel={t("history.clearAll")}
+          >
+            <Ionicons name="trash-outline" size={14} color="#F87171" />
+            <Text style={styles.clearBtnText}>{t("history.clearAll")}</Text>
+          </TouchableOpacity>
+        ) : (
+          <View style={styles.iconBtn} />
+        )}
       </View>
 
       <FlatList
@@ -100,7 +165,16 @@ export default function History() {
                 {item.source.toUpperCase()} · {new Date(item.created_at).toLocaleDateString()}
               </Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={colors.textDim} />
+            <TouchableOpacity
+              testID={`delete-item-${item.id}`}
+              onPress={() => deleteOne(item.id)}
+              style={styles.rowDelete}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityRole="button"
+              accessibilityLabel={t("history.delete.a11y")}
+            >
+              <Ionicons name="trash-outline" size={18} color="#F87171" />
+            </TouchableOpacity>
           </TouchableOpacity>
         )}
       />
@@ -127,6 +201,18 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     backgroundColor: colors.card,
   },
+  clearBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(248,113,113,0.35)",
+    backgroundColor: "rgba(248,113,113,0.08)",
+  },
+  clearBtnText: { color: "#F87171", fontSize: 10, letterSpacing: 1.5, fontWeight: "700" },
   title: { color: colors.text, fontSize: 13, letterSpacing: 3, fontWeight: "700" },
   row: {
     flexDirection: "row",
@@ -137,6 +223,16 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     borderRadius: radius.lg,
     padding: spacing.md,
+  },
+  rowDelete: {
+    width: 36,
+    height: 36,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: "rgba(248,113,113,0.25)",
+    backgroundColor: "rgba(248,113,113,0.06)",
+    alignItems: "center",
+    justifyContent: "center",
   },
   bpmBadge: {
     width: 64,

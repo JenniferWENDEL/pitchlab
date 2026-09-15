@@ -1165,6 +1165,19 @@ async def delete_analysis(
     return {"deleted": res.deleted_count}
 
 
+@api_router.delete("/history")
+async def delete_all_history(
+    device_id: str = "",
+    x_device_id: Optional[str] = Header(default=None, alias="X-Device-Id"),
+):
+    """Delete every analysis belonging to the caller's device_id.
+    Strictly scoped to the caller — never touches other devices' data.
+    """
+    did = resolve_device_id(x_device_id, device_id)
+    res = await db.analyses.delete_many({"device_id": did})
+    return {"deleted": res.deleted_count}
+
+
 app.include_router(api_router)
 
 # CORS: no cookie-based auth is used, so we disable credentials and keep the

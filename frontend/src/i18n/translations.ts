@@ -121,6 +121,12 @@ const en: Dict = {
   "history.title": "HISTORY",
   "history.empty.title": "No analyses yet",
   "history.empty.sub": "Your analyzed tracks will appear here.",
+  "history.clearAll": "CLEAR ALL",
+  "history.confirm.title": "Delete all scan history?",
+  "history.confirm.message": "All saved scans will be removed.",
+  "history.confirm.cancel": "Cancel",
+  "history.confirm.ok": "Delete All",
+  "history.delete.a11y": "Delete this scan",
 
   // Paywall
   "paywall.title": "PITCHLAB PRO",
@@ -266,6 +272,7 @@ const fr: Dict = {
   "results.stat.key": "TONALITÉ", "results.stat.energy": "ÉNERGIE", "results.stat.mood": "AMBIANCE",
   "results.share": "PARTAGER", "results.copy": "COPIER", "results.copied": "COPIÉ ✓", "results.flag.style": "STYLE", "results.flag.vocals": "VOIX", "results.tab.suno": "PROMPT IA", "results.new": "NOUVELLE ANALYSE",
   "history.title": "HISTORIQUE", "history.empty.title": "Aucune analyse", "history.empty.sub": "Tes tracks analysées apparaîtront ici.",
+  "history.clearAll": "TOUT EFFACER", "history.confirm.title": "Supprimer tout l'historique ?", "history.confirm.message": "Toutes les analyses enregistrées seront supprimées.", "history.confirm.cancel": "Annuler", "history.confirm.ok": "Tout supprimer", "history.delete.a11y": "Supprimer cette analyse",
   "paywall.title": "PITCHLAB PRO", "paywall.hero.title": "Débloque\ntout PitchLab",
   "paywall.hero.sub": "Analyses illimitées, pitch IA complet, historique illimité, toutes les futures features.",
   "paywall.plan.monthly": "MENSUEL", "paywall.plan.yearly": "ANNUEL", "paywall.plan.lifetime": "À VIE",
