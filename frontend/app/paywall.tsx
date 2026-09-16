@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Platform,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
@@ -17,6 +18,7 @@ import {
   ALL_PRODUCT_IDS,
   PRODUCT_IDS,
   SUBSCRIPTION_IDS,
+  hasFreeTrial,
 } from "../src/lib/iap";
 
 // Lazy import expo-iap so preview/web/Expo Go don't crash
@@ -48,6 +50,7 @@ type Offer = {
 };
 
 const IS_IOS = Platform.OS === "ios";
+const PREMIUM_KEY = "@pitchlab/premium_entitled";
 
 export default function Paywall() {
   const router = useRouter();
@@ -56,8 +59,15 @@ export default function Paywall() {
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const [connected, setConnected] = useState(false);
+  const subsRef = useRef<{ update?: any; err?: any }>({});
 
   const iapAvailable = IS_IOS;
+
+  // Mark the device as entitled and cache the flag so the rest of the app
+  // can gate premium features without hitting StoreKit on every launch.
+  const grantEntitlement = useCallback(async (productId?: string) => {
+    try { await AsyncStorage.setItem(PREMIUM_KEY, productId || "true"); } catch {}
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -68,18 +78,59 @@ export default function Paywall() {
       try {
         await iap.initConnection();
         setConnected(true);
-        const subs = await iap.fetchProducts({ skus: SUBSCRIPTION_IDS, type: "subs" }).catch(() => []);
-        const inApp = await iap.fetchProducts({ skus: [PRODUCT_IDS.lifetime], type: "in-app" }).catch(() => []);
+
+        // ---- Load all 3 StoreKit 2 products in parallel ----
+        const [subs, inApp] = await Promise.all([
+          iap.fetchProducts({ skus: SUBSCRIPTION_IDS, type: "subs" }).catch(() => []),
+          iap.fetchProducts({ skus: [PRODUCT_IDS.lifetime], type: "in-app" }).catch(() => []),
+        ]);
         if (mounted) setProducts([...(subs || []), ...(inApp || [])]);
+
+        // ---- Wire purchase listeners (StoreKit 2 Transaction stream) ----
+        subsRef.current.update = iap.purchaseUpdatedListener?.(async (purchase: any) => {
+          try {
+            const pid = purchase?.productId || purchase?.id;
+            if (pid && ALL_PRODUCT_IDS.includes(pid)) {
+              await grantEntitlement(pid);
+              // Non-consumable (lifetime) => isConsumable false; subs => also false.
+              await iap.finishTransaction({ purchase, isConsumable: false });
+              if (!mounted) return;
+              setMsg("Purchase successful. Welcome to PitchLab Pro.");
+              setBusy(null);
+              setTimeout(() => router.canGoBack() ? router.back() : router.replace("/"), 900);
+            }
+          } catch (e) {
+            console.warn("finishTransaction failed", e);
+          }
+        });
+        subsRef.current.err = iap.purchaseErrorListener?.((err: any) => {
+          if (!mounted) return;
+          setBusy(null);
+          if (err?.code === "E_USER_CANCELLED" || err?.code === "E_ALREADY_OWNED") {
+            setMsg(t("paywall.msg.canceled"));
+          } else {
+            setMsg(String(err?.message || "Purchase failed."));
+          }
+        });
+
+        // ---- Check current entitlements at launch (Transaction.currentEntitlements) ----
+        try {
+          const active = await iap.getAvailablePurchases({ onlyIncludeActiveItemsIOS: true, alsoPublishToEventListenerIOS: false });
+          const entitled = (active || []).find((p: any) => ALL_PRODUCT_IDS.includes(p.productId || p.id));
+          if (entitled) await grantEntitlement(entitled.productId || entitled.id);
+        } catch { /* ignore */ }
       } catch (e: any) {
         console.warn("IAP init failed", e);
       }
     })();
     return () => {
       mounted = false;
+      const subsSnapshot = subsRef.current;
+      try { subsSnapshot.update?.remove?.(); } catch {}
+      try { subsSnapshot.err?.remove?.(); } catch {}
       loadIap().then((iap) => iap?.endConnection?.().catch(() => {}));
     };
-  }, [iapAvailable]);
+  }, [iapAvailable, grantEntitlement, router, t]);
 
   const priceOf = (id: string) => {
     const p = products.find((x: any) => (x.id || x.productId) === id);
@@ -87,9 +138,15 @@ export default function Paywall() {
   };
 
   // Dynamic StoreKit prices when available, hardcoded fallbacks otherwise.
+  const monthlyProduct = products.find((p: any) => (p.id || p.productId) === PRODUCT_IDS.monthly);
   const monthlyPrice = priceOf(PRODUCT_IDS.monthly) || "$2.99";
   const yearlyPrice = priceOf(PRODUCT_IDS.yearly) || "$19.99";
   const lifetimePrice = priceOf(PRODUCT_IDS.lifetime) || "$59.99";
+
+  // Show the free-trial pill only when Apple actually confirms the offer.
+  // On dev/preview where StoreKit isn't wired we optimistically show it so
+  // designers/testers still see the layout (safe: no purchase happens).
+  const monthlyHasTrial = monthlyProduct ? hasFreeTrial(monthlyProduct) : true;
 
   const OFFERS: Offer[] = [
     // MONTHLY — attractive because of the 3-day free trial pill
@@ -98,7 +155,7 @@ export default function Paywall() {
       title: t("paywall.plan.monthly"),
       price: monthlyPrice,
       period: t("paywall.period.month"),
-      trialBadge: t("paywall.trial.badge"),
+      trialBadge: monthlyHasTrial ? t("paywall.trial.badge") : undefined,
       perks: [
         t("paywall.perk.unlimited"),
         t("paywall.perk.real"),
@@ -188,6 +245,8 @@ export default function Paywall() {
         ALL_PRODUCT_IDS.includes(p.productId || p.id)
       );
       if (restored.length > 0) {
+        // Cache the entitlement so gated screens can read it without hitting StoreKit.
+        await grantEntitlement((restored[0] as any).productId || (restored[0] as any).id);
         setMsg("Purchases restored successfully");
       } else {
         setMsg("No previous purchases found");
@@ -197,7 +256,7 @@ export default function Paywall() {
     } finally {
       setBusy(null);
     }
-  }, [iapAvailable, t]);
+  }, [iapAvailable, t, grantEntitlement]);
 
   const storeName = IS_IOS ? "Apple" : "Apple/Google";
 
