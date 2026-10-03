@@ -43,13 +43,6 @@
           "microphonePermission": "Analyser la musique en direct via le micro"
         }
       ],
-      [
-        "expo-splash-screen",
-        {
-          "resizeMode": "contain",
-          "backgroundColor": "#050505"
-        }
-      ],
       "expo-font",
       "expo-iap"
     ],
