@@ -87,7 +87,7 @@ export default function Terms() {
         </Section>
 
         <Section title="4. Premium Purchases and Subscriptions">
-          <P>PitchLab may offer paid Premium features through Apple In-App Purchase.</P>
+          <P>PitchLab may offer paid Premium features through Apple In-App Purchase on iOS and Google Play Billing on Android.</P>
           <P>Available products may include:</P>
 
           <H3>Monthly subscription</H3>
@@ -104,11 +104,11 @@ export default function Terms() {
           </P>
 
           <P>
-            The exact prices displayed in the application are determined through the Apple App
-            Store and may vary by country, region, currency, taxes, or future pricing changes.
+            The exact prices displayed in the application are determined by the Apple App Store on iOS
+and Google Play on Android, and may vary by country, region, currency, taxes, or future pricing changes.
           </P>
-          <P>The price displayed by Apple at the time of purchase is the applicable price.</P>
-          <P>Apple processes all payments.</P>
+          <P>The price displayed by Apple on iOS or Google Play on Android at the time of purchase is the applicable price.</P>
+          <P>Payments are processed by Apple on iOS and by Google through Google Play on Android.</P>
           <P>PitchLab does not directly receive or store your full payment-card information.</P>
         </Section>
 
@@ -118,33 +118,31 @@ export default function Terms() {
             the current subscription period.
           </P>
           <P>
-            Your Apple Account will be charged according to the subscription terms displayed when
-            you confirm the purchase.
+            Your Apple Account on iOS or Google Account on Android will be charged according to the subscription terms displayed when you confirm the purchase..
           </P>
-          <P>You can manage or cancel your subscription through your Apple subscription settings.</P>
+          <P>You can manage or cancel your subscription through your Apple subscription settings on iOS or through Google Play subscription settings on Android.</P>
           <P>
             Cancellation stops future renewals. Access to Premium features normally continues until
             the end of the already-paid subscription period.
           </P>
           <P>
-            Apple requires subscription apps to clearly disclose the subscription title, duration,
-            price and links to the Privacy Policy and Terms of Use.
+            Apple and Google Play require subscription apps to clearly disclose the subscription title,
+duration, price, and links to the Privacy Policy and Terms of Use.
           </P>
         </Section>
 
         <Section title="6. Refunds and Billing">
-          <P>All App Store purchases and subscriptions are processed by Apple.</P>
+          <P>All purchases and subscriptions are processed by Apple on iOS and by Google through Google Play on Android.</P>
           <P>
-            Requests relating to charges, billing, cancellations, or refunds are subject to Apple's
-            applicable App Store policies and procedures.
+            Requests relating to charges, billing, cancellations, or refunds are handled according to the policies and procedures of the platform where the purchase was made: Apple on iOS or Google Play on Android.
           </P>
-          <P>PitchLab does not independently process App Store refunds.</P>
+          <P>PitchLab does not independently process refunds for purchases made through Apple or Google Play.</P>
         </Section>
 
         <Section title="7. Restore Purchases">
           <P>
             Where applicable, PitchLab may provide a Restore Purchases function allowing users to
-            restore eligible purchases associated with their Apple Account.
+restore eligible purchases associated with their Apple Account on iOS or Google Play account on Android.
           </P>
         </Section>
 
@@ -191,7 +189,8 @@ export default function Terms() {
         <Section title="11. Suspension or Termination">
           <P>
             You may stop using PitchLab at any time by deleting the application and cancelling any
-            active subscription through Apple where applicable.
+active subscription through the platform where the subscription was purchased: Apple on iOS
+or Google Play on Android, where applicable.
           </P>
           <P>
             We may restrict or suspend access where we reasonably believe PitchLab is being used
@@ -234,15 +233,15 @@ export default function Terms() {
           <P>A link to the Privacy Policy is available within the application.</P>
         </Section>
 
-        <Section title="15. Apple">
-          <P>PitchLab is distributed through the Apple App Store.</P>
+        <Section title="15. Apple and Google Play">
+          <P>PitchLab is distributed through the Apple App Store on iOS and Google Play on Android.</P>
           <P>
-            Apple is not responsible for providing or operating PitchLab, except for its own App
-            Store, payment, and platform services.
+            Apple and Google are not responsible for providing or operating PitchLab, except for
+    their respective App Store, Google Play, payment, and platform services.
           </P>
           <P>
-            Where no custom End User License Agreement is provided in App Store Connect, Apple's
-            Standard EULA applies automatically to the application.
+            Where no custom End User License Agreement is provided in App Store Connect,
+    Apple's Standard EULA applies to the iOS version of the application.
           </P>
         </Section>
 

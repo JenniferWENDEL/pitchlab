@@ -72,9 +72,10 @@ export default function Privacy() {
 
           <H3>Subscription information</H3>
           <P>
-            If you purchase a Premium subscription through the Apple App Store, Apple processes the
-            payment transaction. PitchLab may receive limited information from Apple that is
-            necessary to verify whether your subscription is active and to unlock Premium features.
+            If you purchase a Premium subscription through the Apple App Store or Google Play,
+  the applicable platform processes the payment transaction. PitchLab may receive limited purchase or subscription information from Apple or Google
+  that is necessary to verify whether your subscription or purchase is active and to unlock
+  Premium features.
           </P>
           <P>
             PitchLab does not receive or store your full payment card number, banking information,
@@ -143,15 +144,14 @@ export default function Privacy() {
           <P>The information sent is limited to what is necessary to produce the requested result.</P>
         </Section>
 
-        <Section title="5. Apple In-App Purchases">
-          <P>Premium subscriptions are offered through Apple's In-App Purchase system.</P>
+        <Section title="5. In-App Purchases">
+          <P>Premium subscriptions and one-time purchases are offered through Apple In-App Purchase on iOS and Google Play Billing on Android.</P>
           <P>
-            Apple is responsible for processing subscription payments, billing, refunds, and payment
-            credentials.
+            Apple and Google are responsible for processing payments, billing, refunds, and payment credentials for purchases made through their respective platforms.
           </P>
           <P>
-            PitchLab may verify subscription status through Apple in order to determine whether
-            Premium features should be available.
+            PitchLab may verify subscription or purchase status through Apple or Google in order to determine
+    whether Premium features should be available.
           </P>
           <P>We do not independently process credit card payments.</P>
         </Section>
@@ -164,8 +164,8 @@ export default function Privacy() {
 
           <H3>Files</H3>
           <P>
-            When you choose to upload an audio file, Apple's system file picker allows you to select
-            the specific file you want PitchLab to analyze.
+            When you choose to upload an audio file, the system file picker on your device allows you to select
+  only the specific file you want PitchLab to analyze.
           </P>
           <P>PitchLab does not automatically browse or access unrelated files on your device.</P>
         </Section>
@@ -213,6 +213,9 @@ export default function Privacy() {
 
           <H3>Apple</H3>
           <P>For App Store distribution, subscription payments, In-App Purchases, and related platform services.</P>
+
+          <H3>Google</H3>
+          <P>For Google Play distribution, Google Play Billing, subscription management, purchase verification, and related platform services on Android.</P>
 
           <H3>OpenAI</H3>
           <P>For certain artificial-intelligence-generated textual analysis features.</P>
