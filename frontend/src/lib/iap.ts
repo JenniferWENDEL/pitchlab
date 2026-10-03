@@ -1,5 +1,5 @@
 // Apple StoreKit 2 product identifiers — must match App Store Connect exactly.
-// Bundle ID: com.jenniferwendel.pitchlab
+// Bundle ID: com.dadn.pitchlab
 export const PRODUCT_IDS = {
   monthly: "com.pitchlab.monthly",   // auto-renewable, 3-day free trial
   yearly: "com.pitchlab.yearly",     // auto-renewable

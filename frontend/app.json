@@ -15,7 +15,7 @@
         "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro",
         "ITSAppUsesNonExemptEncryption": false
       },
-      "bundleIdentifier": "com.jenniferwendel.pitchlab"
+      "bundleIdentifier": "com.dadn.pitchlab"
     },
     "android": {
       "adaptiveIcon": {
@@ -27,7 +27,7 @@
         "RECORD_AUDIO",
         "READ_EXTERNAL_STORAGE"
       ],
-      "package": "com.jenniferwendel.pitchlab"
+      "package": "com.dadn.pitchlab"
     },
     "web": {
       "bundler": "metro",
