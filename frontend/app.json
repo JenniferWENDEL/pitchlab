@@ -11,6 +11,7 @@
     "ios": {
       "supportsTablet": true,
       "buildNumber": "14",
+      "teamId": "89Y397QR33",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Analyser la musique en direct via le micro",
         "ITSAppUsesNonExemptEncryption": false
