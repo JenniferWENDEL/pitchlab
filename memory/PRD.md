@@ -43,3 +43,11 @@ Add a "Pro Pack" tier ($4.99/mo) unlocking unlimited analyses, batch comparison,
 ## Test status
 - Backend: 10/10 pytest tests pass (audio + spotify + history + crud)
 - Frontend: builds and renders correctly in preview
+
+## Update — Langues & RTL (i18n)
+- Langues supprimées : Nederlands (nl), Polski (pl), Svenska (sv), Ελληνικά (el).
+- Langues ajoutées : Arabe (ar, RTL), Japonais (ja), Coréen (ko), Mandarin/Chinois simplifié (zh).
+- `src/i18n/translations.ts` : LangCode, LANGUAGES, DICTS mis à jour + dictionnaires complets ar/ja/ko/zh ; export `RTL_LANGS` / `isRTLLang`.
+- `src/i18n/index.tsx` : contexte expose `isRTL` ; `I18nManager.allowRTL/forceRTL` synchronisé avec la langue (RTL natif complet après relaunch de l'app).
+- `app/_layout.tsx` : wrapper racine avec `direction: rtl|ltr` (flip immédiat sur web/preview).
+- Validé via screenshots : modal langues OK, accueil en arabe entièrement en RTL.
