@@ -19,6 +19,8 @@ import {
   PRODUCT_IDS,
   SUBSCRIPTION_IDS,
   hasFreeTrial,
+  getAndroidOfferToken,
+  buildPurchaseRequest,
 } from "../src/lib/iap";
 
 // Lazy import expo-iap so preview/web/Expo Go don't crash
@@ -50,6 +52,7 @@ type Offer = {
 };
 
 const IS_IOS = Platform.OS === "ios";
+const IS_ANDROID = Platform.OS === "android";
 const PREMIUM_KEY = "@pitchlab/premium_entitled";
 
 export default function Paywall() {
@@ -61,7 +64,7 @@ export default function Paywall() {
   const [connected, setConnected] = useState(false);
   const subsRef = useRef<{ update?: any; err?: any }>({});
 
-  const iapAvailable = IS_IOS;
+  const iapAvailable = IS_IOS || IS_ANDROID;
 
   // Mark the device as entitled and cache the flag so the rest of the app
   // can gate premium features without hitting StoreKit on every launch.
@@ -143,10 +146,15 @@ export default function Paywall() {
   const yearlyPrice = priceOf(PRODUCT_IDS.yearly) || "$19.99";
   const lifetimePrice = priceOf(PRODUCT_IDS.lifetime) || "$59.99";
 
-  // Show the free-trial pill only when Apple actually confirms the offer.
-  // On dev/preview where StoreKit isn't wired we optimistically show it so
-  // designers/testers still see the layout (safe: no purchase happens).
-  const monthlyHasTrial = monthlyProduct ? hasFreeTrial(monthlyProduct) : true;
+  // Show the free-trial pill only when the store actually confirms the offer.
+  // iOS exposes it via introductoryOffer; Android via a free pricing phase in
+  // the subscription offer details. On dev/preview (no product loaded) we
+  // optimistically show it so the layout is visible (safe: no purchase happens).
+  const monthlyHasTrial = monthlyProduct
+    ? IS_ANDROID
+      ? !!getAndroidOfferToken(monthlyProduct, true)
+      : hasFreeTrial(monthlyProduct)
+    : true;
 
   const OFFERS: Offer[] = [
     // MONTHLY — attractive because of the 3-day free trial pill
@@ -210,11 +218,11 @@ export default function Paywall() {
     if (!iap) return;
     try {
       setBusy(offer.id);
-      const isSub = SUBSCRIPTION_IDS.includes(offer.id);
-      await iap.requestPurchase({
-        type: isSub ? "subs" : "in-app",
-        request: { apple: { sku: offer.id } },
-      });
+      // Platform-specific request: StoreKit (apple) on iOS,
+      // Google Play Billing (google + offerToken) on Android.
+      const product = products.find((x: any) => (x.id || x.productId) === offer.id);
+      const { type, request } = buildPurchaseRequest(offer.id, product);
+      await iap.requestPurchase({ type, request });
       // Result arrives via listeners; keep UI responsive
     } catch (e: any) {
       if (e?.code !== "E_USER_CANCELLED") {
@@ -225,7 +233,7 @@ export default function Paywall() {
     } finally {
       setBusy(null);
     }
-  }, [iapAvailable, t]);
+  }, [iapAvailable, t, products]);
 
   const restore = useCallback(async () => {
     setMsg(null);
@@ -258,7 +266,7 @@ export default function Paywall() {
     }
   }, [iapAvailable, t, grantEntitlement]);
 
-  const storeName = IS_IOS ? "Apple" : "Apple/Google";
+  const storeName = IS_IOS ? "Apple" : IS_ANDROID ? "Google" : "Apple/Google";
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
@@ -382,7 +390,9 @@ export default function Paywall() {
             </TouchableOpacity>
           </View>
           {connected && (
-            <Text style={styles.storeKitTag}>Powered by Apple StoreKit</Text>
+            <Text style={styles.storeKitTag}>
+              {IS_IOS ? "Powered by Apple StoreKit" : "Powered by Google Play Billing"}
+            </Text>
           )}
         </View>
       </ScrollView>

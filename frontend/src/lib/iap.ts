@@ -1,5 +1,8 @@
-// Apple StoreKit 2 product identifiers — must match App Store Connect exactly.
-// Bundle ID: com.dadn.pitchlab
+import { Platform } from "react-native";
+
+// Store product identifiers — must match App Store Connect (iOS) and
+// Google Play Console (Android) exactly.
+// Bundle ID / Package: com.dadn.pitchlab
 export const PRODUCT_IDS = {
   monthly: "com.pitchlab.monthly",   // auto-renewable, 3-day free trial
   yearly: "com.pitchlab.yearly",     // auto-renewable
@@ -55,4 +58,70 @@ export function freeTrialLabel(product: any): string | null {
     }
   }
   return null;
+}
+
+
+/**
+ * Extract a Google Play subscription `offerToken` from a fetched product.
+ * Google requires a current offer token to launch a subscription purchase.
+ * When `preferFreeTrial` is true we pick the offer whose pricing phases
+ * start with a free phase (priceAmountMicros === 0), otherwise the first.
+ */
+export function getAndroidOfferToken(product: any, preferFreeTrial = false): string | undefined {
+  if (!product) return undefined;
+  const offers: any[] =
+    product.subscriptionOfferDetailsAndroid ??
+    product.subscriptionOfferDetails ??
+    product.subscriptionOffers ??
+    [];
+  if (!offers.length) return undefined;
+
+  if (preferFreeTrial) {
+    const trial = offers.find((o: any) => {
+      const phases = o?.pricingPhases?.pricingPhaseList ?? o?.pricingPhases ?? [];
+      return (phases as any[]).some(
+        (p: any) => Number(p?.priceAmountMicros) === 0
+      );
+    });
+    const tok = trial?.offerToken ?? trial?.offerTokenAndroid;
+    if (tok) return tok;
+  }
+  const first = offers[0];
+  return first?.offerToken ?? first?.offerTokenAndroid;
+}
+
+/**
+ * Build the platform-specific expo-iap requestPurchase() payload.
+ * iOS => StoreKit 2 (`apple`), Android => Google Play Billing (`google`).
+ * Subscriptions on Android must include the current `offerToken`.
+ */
+export function buildPurchaseRequest(productId: string, product?: any): { type: "subs" | "in-app"; request: any } {
+  const isSub = SUBSCRIPTION_IDS.includes(productId);
+
+  if (Platform.OS === "ios") {
+    return {
+      type: isSub ? "subs" : "in-app",
+      request: { apple: { sku: productId } },
+    };
+  }
+
+  // Android — Google Play Billing
+  if (isSub) {
+    const offerToken = getAndroidOfferToken(product, productId === PRODUCT_IDS.monthly);
+    return {
+      type: "subs",
+      request: {
+        google: {
+          skus: [productId],
+          ...(offerToken
+            ? { subscriptionOffers: [{ sku: productId, offerToken }] }
+            : {}),
+        },
+      },
+    };
+  }
+  return {
+    type: "in-app",
+    request: { google: { skus: [productId] } },
+  };
 }
