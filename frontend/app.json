@@ -46,7 +46,16 @@
       ],
       "expo-font",
       "expo-iap",
-      "./plugins/withRemoveMediaPlayback.js"
+      "./plugins/withRemoveMediaPlayback.js",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
