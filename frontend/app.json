@@ -45,7 +45,8 @@
         }
       ],
       "expo-font",
-      "expo-iap"
+      "expo-iap",
+      "./plugins/withRemoveMediaPlayback.js"
     ],
     "experiments": {
       "typedRoutes": true
