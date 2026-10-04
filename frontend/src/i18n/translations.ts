@@ -52,7 +52,7 @@ const en: Dict = {
   "home.stat.pitch": "PITCH",
   "home.stat.pitch.value": "3 MODES",
   "home.premium.title": "PITCHLAB PRO",
-  "home.premium.desc": "Unlimited analyses · $1.95/mo, $19.95/yr or $99.95 lifetime",
+  "home.premium.desc": "Unlimited analyses · $2.99/mo, $19.99/yr or $59.99 lifetime",
   "home.legal.privacy": "Privacy Policy",
   "home.legal.terms": "Terms of Use",
 
@@ -258,7 +258,7 @@ const fr: Dict = {
   "home.mode.upload.title": "UPLOAD FICHIER", "home.mode.upload.desc": "MP3, WAV, M4A, OGG…",
   "home.mode.spotify.title": "LIEN SPOTIFY", "home.mode.spotify.desc": "Colle l’URL d’un titre Spotify",
   "home.stat.bpm.value": "RÉEL", "home.stat.key": "TONALITÉ", "home.stat.pitch.value": "3 MODES",
-  "home.premium.title": "PITCHLAB PRO", "home.premium.desc": "Analyses illimitées · 1,95 $/mois, 19,95 $/an ou 99,95 $ à vie",
+  "home.premium.title": "PITCHLAB PRO", "home.premium.desc": "Analyses illimitées · 2,99 $/mois, 19,99 $/an ou 59,99 $ à vie",
   "home.legal.privacy": "Politique de confidentialité", "home.legal.terms": "Conditions d’utilisation",
   "record.title": "CAPTURE LIVE", "record.status.ready": "PRÊT À ÉCOUTER",
   "record.status.recording": "AUTO-STOP DANS {s}s", "record.status.analyzing": "ANALYSE…",
