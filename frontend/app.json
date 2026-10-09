@@ -24,6 +24,9 @@
         "backgroundColor": "#050505"
       },
       "edgeToEdgeEnabled": true,
+      "androidNavigationBar": {
+        "enforceContrast": true
+      },
       "permissions": [
         "RECORD_AUDIO",
         "READ_EXTERNAL_STORAGE",
