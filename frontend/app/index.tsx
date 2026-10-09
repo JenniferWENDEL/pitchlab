@@ -134,9 +134,6 @@ export default function Home() {
           style={styles.premiumCard}
           onPress={() => router.push("/paywall")}
         >
-          <View style={styles.premiumIcon}>
-            <Ionicons name="sparkles" size={22} color={colors.primary} />
-          </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.premiumTitle}>{t("home.premium.title")}</Text>
             <Text style={styles.premiumDesc}>{t("home.premium.desc")}</Text>
@@ -239,8 +236,8 @@ const styles = StyleSheet.create({
     width: 46, height: 46, borderRadius: radius.md,
     backgroundColor: "rgba(168,85,247,0.18)", alignItems: "center", justifyContent: "center",
   },
-  premiumTitle: { color: colors.primary, fontSize: 13, fontWeight: "800", letterSpacing: 2 },
-  premiumDesc: { color: colors.textDim, fontSize: 12, marginTop: 2 },
+  premiumTitle: { color: colors.primary, fontSize: 13, fontWeight: "800", letterSpacing: 2, textAlign: "center" },
+  premiumDesc: { color: colors.textDim, fontSize: 12, marginTop: 2, textAlign: "center" },
   footerNote: { color: colors.textMuted, fontSize: 11, textAlign: "center", marginTop: spacing.xl, letterSpacing: 0.5 },
   legalRow: { flexDirection: "row", justifyContent: "center", gap: spacing.md, marginTop: spacing.md, marginBottom: spacing.sm },
   legalBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingVertical: 10, paddingHorizontal: 12 },
