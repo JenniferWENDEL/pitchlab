@@ -46,9 +46,6 @@ type Offer = {
   highlight?: boolean;   // primary visual accent (Yearly)
   secondary?: boolean;   // dimmed / smaller (Lifetime)
   ctaText: string;
-  subline?: string;      // "Only $1.67/month"
-  savings?: string;      // "Save 44% vs monthly"
-  trialFooter?: string;  // "Then $2.99/month. Cancel anytime."
 };
 
 const IS_IOS = Platform.OS === "ios";
@@ -140,11 +137,13 @@ export default function Paywall() {
     return p?.displayPrice || p?.localizedPrice || p?.price || "";
   };
 
-  // Dynamic StoreKit prices when available, hardcoded fallbacks otherwise.
+  // Prices come ONLY from the store (Google Play ProductDetails /
+  // SubscriptionOfferDetails, Apple StoreKit). No hardcoded fallbacks — if a
+  // product hasn't loaded yet the price simply isn't shown.
   const monthlyProduct = products.find((p: any) => (p.id || p.productId) === PRODUCT_IDS.monthly);
-  const monthlyPrice = priceOf(PRODUCT_IDS.monthly) || "$2.99";
-  const yearlyPrice = priceOf(PRODUCT_IDS.yearly) || "$19.99";
-  const lifetimePrice = priceOf(PRODUCT_IDS.lifetime) || "$59.99";
+  const monthlyPrice = priceOf(PRODUCT_IDS.monthly);
+  const yearlyPrice = priceOf(PRODUCT_IDS.yearly);
+  const lifetimePrice = priceOf(PRODUCT_IDS.lifetime);
 
   // Show the free-trial pill only when the store actually confirms the offer.
   // iOS exposes it via introductoryOffer; Android via a free pricing phase in
@@ -173,7 +172,7 @@ export default function Paywall() {
       ],
       ctaText: t("paywall.cta.monthly"),
     },
-    // YEARLY — MOST PROMINENT (highlight = purple accent + subline + savings)
+    // YEARLY — MOST PROMINENT (highlight = purple accent)
     {
       id: PRODUCT_IDS.yearly,
       title: t("paywall.plan.yearly"),
@@ -181,8 +180,6 @@ export default function Paywall() {
       period: t("paywall.period.year"),
       badge: t("paywall.badge.bestValue"),
       highlight: true,
-      subline: t("paywall.yearly.subline", { price: "$1.67" }),
-      savings: t("paywall.yearly.savings"),
       perks: [
         t("paywall.perk.everything"),
         t("paywall.perk.bestPrice"),
@@ -316,17 +313,12 @@ export default function Paywall() {
               )}
               <View style={styles.cardHead}>
                 <Text style={[styles.planName, o.highlight && { color: colors.primary }]}>{o.title}</Text>
-                <View style={styles.priceRow}>
-                  <Text style={[styles.price, o.secondary && styles.priceSecondary]}>{o.price}</Text>
-                  <Text style={styles.period}>{o.period}</Text>
-                </View>
-                {o.subline && <Text style={styles.subline}>{o.subline}</Text>}
-                {o.savings && (
-                  <View style={styles.savingsPill}>
-                    <Ionicons name="trending-down" size={11} color="#10B981" />
-                    <Text style={styles.savingsText}>{o.savings}</Text>
+                {o.price ? (
+                  <View style={styles.priceRow}>
+                    <Text style={[styles.price, o.secondary && styles.priceSecondary]}>{o.price}</Text>
+                    <Text style={styles.period}>{o.period}</Text>
                   </View>
-                )}
+                ) : null}
               </View>
               <View style={styles.perks}>
                 {o.perks.map((p, i) => (
