@@ -1,4 +1,8 @@
 import { Platform } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+
+// Cached entitlement flag shared with the paywall screen.
+const PREMIUM_KEY = "@pitchlab/premium_entitled";
 
 // Store product identifiers — must match App Store Connect (iOS) and
 // Google Play Console (Android) exactly.
@@ -125,3 +129,61 @@ export function buildPurchaseRequest(productId: string, product?: any): { type: 
     request: { google: { skus: [productId] } },
   };
 }
+
+// Lazy import of expo-iap so web / Expo Go don't crash on the native module.
+let _iapModule: any = null;
+async function loadIapModule() {
+  if (_iapModule) return _iapModule;
+  try {
+    _iapModule = await import("expo-iap");
+    return _iapModule;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Verify the user currently holds an ACTIVE PitchLab Pro entitlement for any
+ * of the products (monthly / yearly / lifetime).
+ *
+ *  • iOS     → StoreKit 2 `Transaction.currentEntitlements`
+ *              (expo-iap `getAvailablePurchases` with active-only filtering).
+ *  • Android → Google Play Billing active purchases
+ *              (expo-iap `getAvailablePurchases`).
+ *
+ * When the store is unavailable (web preview / Expo Go / transient error) we
+ * fall back to the cached flag so paying users aren't wrongly locked out.
+ */
+export async function checkActiveEntitlement(): Promise<boolean> {
+  const isNative = Platform.OS === "ios" || Platform.OS === "android";
+  if (!isNative) {
+    try { return (await AsyncStorage.getItem(PREMIUM_KEY)) != null; } catch { return false; }
+  }
+
+  const iap = await loadIapModule();
+  if (!iap) {
+    try { return (await AsyncStorage.getItem(PREMIUM_KEY)) != null; } catch { return false; }
+  }
+
+  try {
+    try { await iap.initConnection(); } catch {}
+    const active = await iap.getAvailablePurchases({
+      onlyIncludeActiveItemsIOS: true,
+      alsoPublishToEventListenerIOS: false,
+    });
+    const entitled = (active || []).some(
+      (p: any) => ALL_PRODUCT_IDS.includes(p?.productId || p?.id)
+    );
+    if (entitled) {
+      try { await AsyncStorage.setItem(PREMIUM_KEY, "true"); } catch {}
+      return true;
+    }
+    // Confirmed NOT entitled by the store → drop any stale cached flag.
+    try { await AsyncStorage.removeItem(PREMIUM_KEY); } catch {}
+    return false;
+  } catch {
+    // Store/network error → fall back to cached flag (don't block offline).
+    try { return (await AsyncStorage.getItem(PREMIUM_KEY)) != null; } catch { return false; }
+  }
+}
+

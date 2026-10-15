@@ -1,10 +1,11 @@
-import React, { useState } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
   ScrollView,
+  ActivityIndicator,
   Platform,
 } from "react-native";
 import { useRouter } from "expo-router";
@@ -12,6 +13,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { colors, radius, spacing } from "../src/theme";
 import { useT } from "../src/i18n";
+import { checkActiveEntitlement } from "../src/lib/iap";
 import LanguageModal from "../src/components/LanguageModal";
 
 const monoFont = Platform.select({ ios: "Menlo", android: "monospace", default: "monospace" }) as string;
@@ -20,6 +22,24 @@ export default function Home() {
   const router = useRouter();
   const { t } = useT();
   const [langOpen, setLangOpen] = useState(false);
+  const [checking, setChecking] = useState<string | null>(null);
+
+  // Subscription gate: verify an active entitlement (StoreKit 2 on iOS /
+  // Google Play Billing on Android) before opening any Scan mode. Without an
+  // active subscription the user is sent to the PITCHLAB PRO paywall.
+  const goScan = useCallback(
+    async (route: string, key: string) => {
+      if (checking) return;
+      setChecking(key);
+      try {
+        const entitled = await checkActiveEntitlement();
+        router.push(entitled ? (route as any) : "/paywall");
+      } finally {
+        setChecking(null);
+      }
+    },
+    [checking, router]
+  );
 
   return (
     <SafeAreaView style={styles.safe} edges={["top", "bottom"]}>
@@ -65,8 +85,9 @@ export default function Home() {
         <TouchableOpacity
           testID="mode-mic"
           activeOpacity={0.85}
+          disabled={!!checking}
           style={[styles.modeCard, { borderColor: "rgba(168,85,247,0.35)" }]}
-          onPress={() => router.push("/record")}
+          onPress={() => goScan("/record", "mic")}
         >
           <View style={[styles.iconCircle, { backgroundColor: "rgba(168,85,247,0.18)" }]}>
             <Ionicons name="mic" size={26} color={colors.primary} />
@@ -75,14 +96,19 @@ export default function Home() {
             <Text style={styles.modeTitle}>{t("home.mode.mic.title")}</Text>
             <Text style={styles.modeDesc}>{t("home.mode.mic.desc")}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.textDim} />
+          {checking === "mic" ? (
+            <ActivityIndicator size="small" color={colors.textDim} />
+          ) : (
+            <Ionicons name="chevron-forward" size={20} color={colors.textDim} />
+          )}
         </TouchableOpacity>
 
         <TouchableOpacity
           testID="mode-upload"
           activeOpacity={0.85}
+          disabled={!!checking}
           style={[styles.modeCard, { borderColor: "rgba(34,211,238,0.35)" }]}
-          onPress={() => router.push("/upload")}
+          onPress={() => goScan("/upload", "upload")}
         >
           <View style={[styles.iconCircle, { backgroundColor: "rgba(34,211,238,0.15)" }]}>
             <Ionicons name="cloud-upload-outline" size={26} color={colors.secondary} />
@@ -91,14 +117,19 @@ export default function Home() {
             <Text style={styles.modeTitle}>{t("home.mode.upload.title")}</Text>
             <Text style={styles.modeDesc}>{t("home.mode.upload.desc")}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.textDim} />
+          {checking === "upload" ? (
+            <ActivityIndicator size="small" color={colors.textDim} />
+          ) : (
+            <Ionicons name="chevron-forward" size={20} color={colors.textDim} />
+          )}
         </TouchableOpacity>
 
         <TouchableOpacity
           testID="mode-spotify"
           activeOpacity={0.85}
+          disabled={!!checking}
           style={[styles.modeCard, { borderColor: "rgba(244,114,182,0.35)" }]}
-          onPress={() => router.push("/spotify")}
+          onPress={() => goScan("/spotify", "spotify")}
         >
           <View style={[styles.iconCircle, { backgroundColor: "rgba(244,114,182,0.15)" }]}>
             <Ionicons name="link-outline" size={26} color={colors.accent} />
@@ -107,7 +138,11 @@ export default function Home() {
             <Text style={styles.modeTitle}>{t("home.mode.spotify.title")}</Text>
             <Text style={styles.modeDesc}>{t("home.mode.spotify.desc")}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.textDim} />
+          {checking === "spotify" ? (
+            <ActivityIndicator size="small" color={colors.textDim} />
+          ) : (
+            <Ionicons name="chevron-forward" size={20} color={colors.textDim} />
+          )}
         </TouchableOpacity>
 
         {/* Stats bento */}
